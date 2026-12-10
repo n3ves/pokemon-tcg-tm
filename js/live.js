@@ -120,7 +120,7 @@ function liveCampanhaCampeao(s, lado) {
 }
 function liveRec(lado, k, d) { liveJ(lado, j => { j.rec[k] = Math.max(0, j.rec[k] + d); }); }
 function livePremio(lado, i) { liveJ(lado, j => { j.premios = Math.min(6 - (j.pen || 0), i < j.premios ? i : i + 1); }); }
-// Prize loss (punição): os últimos prêmios ficam em vermelho. Ninguém pega a carta,
+// Penalidade Prize Card / Double Prize Card: os últimos prêmios ficam em vermelho. Ninguém pega a carta,
 // só deixam de contar — o jogador precisa pegar menos prêmios. n < 0 desfaz.
 function livePenalidade(lado, n) {
   liveMut(s => {
@@ -433,13 +433,13 @@ function renderLive() {
       <input class="lv-nome" list="lv-jogadores" value="${esc(j.nome)}" oninput="liveNome('${lado}',this.value)" onkeydown="if(event.key==='Enter')this.blur()" placeholder="NOME">
       <input class="lv-deck" list="lv-decks" value="${esc(j.deck)}" onchange="liveDeck('${lado}',this.value);render()" placeholder="Deck (opcional)">
       <div class="lv-lbl">Prêmios restantes</div>
-      <div class="lv-premios">${[0, 1, 2, 3, 4, 5].map(i => { const pn = j.pen || 0; return i < pn ? '<span class="pen" title="Prize loss (punição)"></span>'
+      <div class="lv-premios">${[0, 1, 2, 3, 4, 5].map(i => { const pn = j.pen || 0; return i < pn ? '<span class="pen" title="Penalidade: Prize Card"></span>'
           : `<span class="${i < pn + j.premios ? 'on' : ''}" onclick="livePremio('${lado}',${i - pn})"></span>`; }).join('')}
         <b>${j.premios}</b></div>
       <div class="lv-pen">
-        <span title="Punição: os prêmios ficam em vermelho e deixam de contar (ninguém pega a carta)">Prize loss</span>
-        <button class="btn btn-xs" onclick="livePenalidade('${lado}',1)">−1</button>
-        <button class="btn btn-xs lv-pen-2" onclick="livePenalidade('${lado}',2)">Double (−2)</button>
+        <span title="Penalidade: os prêmios ficam em vermelho e deixam de contar (ninguém pega a carta)">Penalidade</span>
+        <button class="btn btn-xs" onclick="livePenalidade('${lado}',1)" title="Prize Card (−1)">Prize Card</button>
+        <button class="btn btn-xs lv-pen-2" onclick="livePenalidade('${lado}',2)">Double Prize Card</button>
         ${j.pen ? `<button class="btn btn-xs" onclick="livePenalidade('${lado}',-1)" title="Desfazer 1">↩︎ desfazer</button>` : ''}</div>
       <div class="lv-prem-aj" title="Prize loss / ajuste: tira ou coloca vários prêmios de uma vez">
         <span>Pegou</span>${[1, 2, 3, 4].map(n => `<button class="btn btn-xs" onclick="livePremioAjuste('${lado}',-${n})">−${n}</button>`).join('')}
@@ -595,7 +595,7 @@ function renderLiveDeck() {
         ${[1, 2, 4].map(n => `<button class="lvd-t lvd-mini lvd-dev" onclick="lvdToque(()=>livePremioAjuste('${lado}',${n}))">+${n}</button>`).join('')}
       </div>
       <div class="lvd-pen">
-        <button class="lvd-t lvd-mini lvd-pen-bt" onclick="lvdToque(()=>livePenalidade('${lado}',2))">⚠ Double P. Loss</button>
+        <button class="lvd-t lvd-mini lvd-pen-bt" onclick="lvdToque(()=>livePenalidade('${lado}',2))">⚠ Double Prize Card</button>
         ${j.pen ? `<button class="lvd-t lvd-mini" onclick="lvdToque(()=>livePenalidade('${lado}',-1))" title="Desfazer 1">↩︎</button>` : ''}
         <button class="lvd-t lvd-mini" onclick="lvdToque(()=>livePlacar('${lado}',-1))">− jogo</button>
       </div>
