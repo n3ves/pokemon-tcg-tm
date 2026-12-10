@@ -63,6 +63,12 @@ html.camera #video{display:block}
 .dir .premios{flex-direction:row-reverse}
 .premios span{width:34px;height:47px;border-radius:5px;background:linear-gradient(150deg,#ff9a3d,#d35f00);box-shadow:0 2px 8px rgba(0,0,0,.4),inset 0 0 0 1.5px rgba(255,255,255,.25);transition:all .35s}
 .premios span.off{background:transparent;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.14);transform:translateY(3px)}
+.premios span.pen{background:linear-gradient(150deg,#ef4444,#991b1b);box-shadow:0 2px 8px rgba(0,0,0,.4),inset 0 0 0 1.5px rgba(255,255,255,.2);opacity:.9}
+.premios span.pen::after{content:'';display:block;margin:auto;width:60%;height:100%;background:linear-gradient(45deg,transparent 45%,rgba(255,255,255,.55) 46% 54%,transparent 55%),linear-gradient(-45deg,transparent 45%,rgba(255,255,255,.55) 46% 54%,transparent 55%)}
+.premios span.pen.novo{animation:pen-entra 1.2s ease}
+@keyframes pen-entra{0%,40%{transform:scale(1.25);box-shadow:0 0 0 4px rgba(239,68,68,.6),0 0 30px rgba(239,68,68,.8)}100%{transform:none}}
+.pen-rot{margin-top:8px;font-size:12px;font-weight:700;letter-spacing:.16em;color:#f87171}
+.dir .pen-rot{text-align:right}
 .premios em{font-style:normal;font-family:var(--fc);font-size:30px;font-weight:600;color:var(--txt-2);align-self:flex-end;margin:0 6px}
 
 .deck{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
@@ -617,7 +623,8 @@ function painel(l, j) {
     <div class="rec"><span class="w">${r.w || 0}V</span> · <span class="l">${r.l || 0}D</span> · ${r.d || 0}E</div></div>
 
   <div class="bloco b-premios"><div class="rot">PRÊMIOS</div>
-    <div class="premios">${[0, 1, 2, 3, 4, 5].map(i => `<span class="${i < p ? '' : 'off'}"></span>`).join('')}</div></div>
+    <div class="premios">${[0, 1, 2, 3, 4, 5].map(i => `<span class="${i < p ? '' : i < p + (j.pen || 0) ? 'pen' + (j.penNovo ? ' novo' : '') : 'off'}"></span>`).join('')}</div>
+    ${j.pen ? `<div class="pen-rot">PRIZE LOSS −${j.pen}</div>` : ''}</div>
 
   ${j.deck || (j.icones || []).length ? `<div class="bloco ${temCampo ? 'deck-mini' : ''}"><div class="rot">DECK</div>
     <div class="deck">${(j.icones || []).length ? `<div class="ics">${j.icones.slice(0, 2).map(u => `<img src="${esc(u)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">`).join('')}</div>` : ''}
@@ -883,7 +890,7 @@ function aplicar(st) {
   h.classList.toggle('inteira', st.cameraAjuste === 'inteira');
   h.classList.toggle('f43', st.formato !== 'quadrado');
   for (const l of ['l', 'r']) document.getElementById('p-' + l).classList.toggle('vez', st.vez === l && (st.cena || 'partida') === 'partida');
-  for (const l of ['l', 'r']) document.getElementById('p-' + l).innerHTML = painel(l, { ...(st.j?.[l] || {}), destEst: destaqueEstado(l, st.j?.[l]?.destaque), voltaBanco: Date.now() < (DEST_VOLTA[l] || 0), patro: st.patro?.[l], maxBanco: maxBanco(st, l), vez: st.vez === l, evo: st.evo?.lado === l && Date.now() + offset - st.evo.em < 3000 ? st.evo : null });
+  for (const l of ['l', 'r']) document.getElementById('p-' + l).innerHTML = painel(l, { ...(st.j?.[l] || {}), destEst: destaqueEstado(l, st.j?.[l]?.destaque), voltaBanco: Date.now() < (DEST_VOLTA[l] || 0), patro: st.patro?.[l], maxBanco: maxBanco(st, l), vez: st.vez === l, penNovo: st.penEm?.lado === l && Date.now() + offset - st.penEm.em < 2000, evo: st.evo?.lado === l && Date.now() + offset - st.evo.em < 3000 ? st.evo : null });
   document.getElementById('rotulo').innerHTML = esc(st.rodada || '') + (st.evento ? ` <span class="ev">· ${esc(st.evento)}</span>` : '');
   document.getElementById('rotulo').style.display = st.rodada || st.evento ? '' : 'none';
   const est = st.estadio, ue = est ? cartaUrl(est, false) : '';

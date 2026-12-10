@@ -1165,3 +1165,13 @@ button.lvd-nome{background:none !important;border:0;border-bottom:2px solid #ff7
 .cpd-inv small,.cpg-inv small{font-size:11px;font-weight:600;color:#a78bfa}
 .cpd-inv{padding:9px 6px}
 .cp-bt button small{font-size:10px;opacity:.75}
+
+/* Prize loss (punição): prêmios em vermelho */
+.lv-premios span.pen{background:linear-gradient(150deg,#ef4444,#991b1b) !important;border-color:#ef4444 !important;cursor:default}
+.lv-pen{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#f87171}
+.lv-pen span{margin-right:4px}
+.lv-pen-2{border-color:#ef4444;color:#ef4444}
+.lvd-cartas i.pen{background:linear-gradient(150deg,#ef4444,#991b1b) !important;border-color:#ef4444 !important}
+.lvd-pen{display:flex;gap:6px}
+.lvd-pen .lvd-t{padding:9px 6px}
+.lvd-pen-bt{flex:1;color:#f87171 !important;border-color:#7f1d1d !important}

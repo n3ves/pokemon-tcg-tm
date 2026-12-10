@@ -119,7 +119,16 @@ function liveCampanhaCampeao(s, lado) {
   return out;
 }
 function liveRec(lado, k, d) { liveJ(lado, j => { j.rec[k] = Math.max(0, j.rec[k] + d); }); }
-function livePremio(lado, i) { liveJ(lado, j => { j.premios = i < j.premios ? i : i + 1; }); }
+function livePremio(lado, i) { liveJ(lado, j => { j.premios = Math.min(6 - (j.pen || 0), i < j.premios ? i : i + 1); }); }
+// Prize loss (punição): os últimos prêmios ficam em vermelho. Ninguém pega a carta,
+// só deixam de contar — o jogador precisa pegar menos prêmios. n < 0 desfaz.
+function livePenalidade(lado, n) {
+  liveMut(s => {
+    const j = s.j[lado]; j.pen = j.pen || 0;
+    if (n > 0) { const k = Math.min(n, j.premios); j.premios -= k; j.pen += k; s.penEm = { lado, n: k, em: liveAgora() }; }
+    else { const k = Math.min(-n, j.pen); j.pen -= k; j.premios += k; }
+  });
+}
 // Prize loss / ajuste: n negativo = pegou prêmios (restam menos); positivo = devolve
 function livePremioAjuste(lado, n) { liveJ(lado, j => { j.premios = Math.max(0, Math.min(6, j.premios + n)); }); }
 function livePremioMenos(lado) { liveJ(lado, j => { j.premios = Math.max(0, j.premios - 1); }); }
@@ -161,14 +170,14 @@ function liveTimerAjuste(seg) { liveMut(s => { const t = s.timer; if (t.rodando)
 function liveNovaPartida() {
   if (!confirm('Começar nova partida? Placar, prêmios, V/D/E, ações e cronômetro voltam ao início. Nomes e rodada ficam.')) return;
   liveMut(s => {
-    ['l', 'r'].forEach(l => Object.assign(s.j[l], { placar: 0, premios: 6, rec: { w: 0, l: 0, d: 0 }, acoes: { apoiador: false, energia: false, recuo: false }, ativo: null, banco: [] }));
+    ['l', 'r'].forEach(l => Object.assign(s.j[l], { placar: 0, premios: 6, rec: { w: 0, l: 0, d: 0 }, acoes: { apoiador: false, energia: false, recuo: false }, pen: 0, ativo: null, banco: [] }));
     s.judge = { on: false };
     s.timer = { ...s.timer, restante: s.timer.total, rodando: false, fim: 0 };
     s.estadio = null;
   });
 }
 function liveNovoJogo() {   // entre os jogos de uma MD3: só prêmios e ações
-  liveMut(s => { ['l', 'r'].forEach(l => Object.assign(s.j[l], { premios: 6, acoes: { apoiador: false, energia: false, recuo: false }, ativo: null, banco: [] })); s.estadio = null; s.vez = ''; });
+  liveMut(s => { ['l', 'r'].forEach(l => Object.assign(s.j[l], { premios: 6, pen: 0, acoes: { apoiador: false, energia: false, recuo: false }, ativo: null, banco: [] })); s.estadio = null; s.vez = ''; });
 }
 
 // ── Mesa do torneio: puxa nomes, decks e campanha até a rodada atual ──
@@ -424,8 +433,13 @@ function renderLive() {
       <input class="lv-nome" list="lv-jogadores" value="${esc(j.nome)}" oninput="liveNome('${lado}',this.value)" onkeydown="if(event.key==='Enter')this.blur()" placeholder="NOME">
       <input class="lv-deck" list="lv-decks" value="${esc(j.deck)}" onchange="liveDeck('${lado}',this.value);render()" placeholder="Deck (opcional)">
       <div class="lv-lbl">Prêmios restantes</div>
-      <div class="lv-premios">${[0, 1, 2, 3, 4, 5].map(i => `<span class="${i < j.premios ? 'on' : ''}" onclick="livePremio('${lado}',${i})"></span>`).join('')}
+      <div class="lv-premios">${[0, 1, 2, 3, 4, 5].map(i => `<span class="${i < j.premios ? 'on' : i < j.premios + (j.pen || 0) ? 'pen' : ''}" ${i < j.premios + (j.pen || 0) && i >= j.premios ? 'title="Prize loss (punição)"' : `onclick="livePremio('${lado}',${i})"`}></span>`).join('')}
         <b>${j.premios}</b></div>
+      <div class="lv-pen">
+        <span title="Punição: os prêmios ficam em vermelho e deixam de contar (ninguém pega a carta)">Prize loss</span>
+        <button class="btn btn-xs" onclick="livePenalidade('${lado}',1)">−1</button>
+        <button class="btn btn-xs lv-pen-2" onclick="livePenalidade('${lado}',2)">Double (−2)</button>
+        ${j.pen ? `<button class="btn btn-xs" onclick="livePenalidade('${lado}',-1)" title="Desfazer 1">↩︎ desfazer</button>` : ''}</div>
       <div class="lv-prem-aj" title="Prize loss / ajuste: tira ou coloca vários prêmios de uma vez">
         <span>Pegou</span>${[1, 2, 3, 4].map(n => `<button class="btn btn-xs" onclick="livePremioAjuste('${lado}',-${n})">−${n}</button>`).join('')}
         <span>Devolver</span>${[1, 2, 4].map(n => `<button class="btn btn-xs" onclick="livePremioAjuste('${lado}',${n})">+${n}</button>`).join('')}</div>
@@ -573,13 +587,17 @@ function renderLiveDeck() {
     return `<div class="lvd-col lvd-${cor} ${s.vez === lado ? 'lvd-na-vez' : ''}">
       <button class="lvd-t lvd-nome" onclick="lvdToque(()=>liveVez('${lado}'))">${s.vez === lado ? '▶ ' : ''}${esc(j.nome)}</button>
       <button class="lvd-t lvd-premio" onclick="lvdToque(()=>livePremioMenos('${lado}'))">
-        <span class="lvd-cartas">${[0, 1, 2, 3, 4, 5].map(i => `<i class="${i < j.premios ? 'on' : ''}"></i>`).join('')}</span>
+        <span class="lvd-cartas">${[0, 1, 2, 3, 4, 5].map(i => `<i class="${i < j.premios ? 'on' : i < j.premios + (j.pen || 0) ? 'pen' : ''}"></i>`).join('')}</span>
         <b>PEGOU PRÊMIO</b><small>restam ${j.premios}</small></button>
       <div class="lvd-prem-aj">
         ${[-2, -3, -4].map(n => `<button class="lvd-t lvd-mini" onclick="lvdToque(()=>livePremioAjuste('${lado}',${n}))">${n}</button>`).join('')}
         ${[1, 2, 4].map(n => `<button class="lvd-t lvd-mini lvd-dev" onclick="lvdToque(()=>livePremioAjuste('${lado}',${n}))">+${n}</button>`).join('')}
       </div>
-      <button class="lvd-t lvd-mini" onclick="lvdToque(()=>livePlacar('${lado}',-1))">− jogo</button>
+      <div class="lvd-pen">
+        <button class="lvd-t lvd-mini lvd-pen-bt" onclick="lvdToque(()=>livePenalidade('${lado}',2))">⚠ Double P. Loss</button>
+        ${j.pen ? `<button class="lvd-t lvd-mini" onclick="lvdToque(()=>livePenalidade('${lado}',-1))" title="Desfazer 1">↩︎</button>` : ''}
+        <button class="lvd-t lvd-mini" onclick="lvdToque(()=>livePlacar('${lado}',-1))">− jogo</button>
+      </div>
       <button class="lvd-t lvd-jogo" onclick="lvdToque(()=>livePlacar('${lado}',1))">
         <span class="lvd-dots">${[0, 1].map(i => `<i class="${i < j.placar ? 'on' : ''}"></i>`).join('')}</span><b>VENCEU O JOGO</b></button>
       ${LIVE_ACOES.map(([k, rot]) => `<button class="lvd-t lvd-acao ${j.acoes[k] ? 'on' : ''}" onclick="lvdToque(()=>liveAcao('${lado}','${k}'))">${rot}</button>`).join('')}

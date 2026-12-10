@@ -72,7 +72,7 @@ function migrateIDs() {
 // ─── Constants ──────────────────────────────────────────────
 // Constantes e configurações globais
 // Versão: a cada atualização sobe o último número (2.0.1, 2.0.2…); mudança muito grande vira 3.0.0.
-const VER = '2.0.0';
+const VER = '2.0.1';
 const VER_DATA = '10/12/2026';
 const SK  = { PL:'ptcg_pl_v3', TN:'ptcg_tn_v3', ST:'ptcg_st_v3' };
 const DIVS = ['Juniors','Seniors','Masters'];
