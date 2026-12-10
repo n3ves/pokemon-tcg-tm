@@ -3,13 +3,37 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Jerry — TCG Tournament Manager</title>
+<title>Zard - Player Tracker</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#ea580c">
+<meta name="apple-mobile-web-app-title" content="Zard">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
-<link rel="stylesheet" href="css/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=JetBrains+Mono:wght@700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+<script>
+/* Tema (padrão NeoHUB): classe .dark no <html>, escolha salva em localStorage('tema').
+   Sem escolha salva, segue o sistema. */
+(function(){
+  var t=null; try{t=localStorage.getItem('tema')}catch(e){}
+  var dark = t ? t==='escuro' : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.classList.toggle('dark', dark);
+})();
+function toggleTheme(){
+  var escuro=!document.documentElement.classList.contains('dark');
+  document.documentElement.classList.toggle('dark',escuro);
+  try{localStorage.setItem('tema',escuro?'escuro':'claro')}catch(e){}
+  document.querySelectorAll('.theme-ico').forEach(function(i){i.className='ti '+(escuro?'ti-sun':'ti-moon')+' theme-ico'});
+}
+</script>
 <script>
 window.onerror = function(msg, src, line, col, err) {
   document.getElementById('app').innerHTML =
-    '<div style="padding:20px;font-family:monospace;background:#fef2f2;color:#dc2626;border-radius:8px;margin:20px">' +
+    '<div style="padding:20px;font-family:var(--font-mono);background:var(--db);color:var(--dt);border:1px solid var(--border);border-radius:16px;margin:20px">' +
     '<strong>Erro JS (v' + (typeof VER!=="undefined"?VER:"?") + '):</strong><br>' + msg +
     '<br><small>' + (src||'') + ':' + line + '</small>' +
     '<br><pre style="margin-top:8px;font-size:11px;white-space:pre-wrap">' + (err&&err.stack||'') + '</pre></div>';
@@ -17,9 +41,28 @@ window.onerror = function(msg, src, line, col, err) {
 };
 </script>
 <!-- App scripts em ordem de dependência -->
-<script defer src="js/config.js"></script>
-<script defer src="js/engine.js"></script>
-<script defer src="js/app.js"></script>
+<script defer src="/js/config.js"></script>
+<script defer src="/js/engine.js"></script>
+<script defer src="/js/limitless.js"></script>
+<script defer src="/js/deck-icons.js"></script>
+<script defer src="/js/app.js"></script>
+<script defer src="/js/frequencia.js"></script>
+<script defer src="/js/matchups.js"></script>
+<script defer src="/js/corecards.js"></script>
+<script defer src="/js/meta-evolucao.js"></script>
+<script defer src="/js/resumo.js"></script>
+<script defer src="/js/timer.js"></script>
+<script defer src="/js/timer-online.js"></script>
+<script defer src="/js/player-matchups.js"></script>
+<script defer src="/js/player-extras.js"></script>
+<script defer src="/js/meu-resumo.js"></script>
+<script defer src="/js/outras-lojas.js"></script>
+<script defer src="/js/destaques.js"></script>
+<script defer src="/js/simulador.js"></script>
+<script defer src="/js/comparador.js"></script>
+<script defer src="/js/live.js"></script>
+<script defer src="/js/evolucoes.js"></script>
+<script defer src="/js/campo.js"></script>
 </head>
 <body>
 <div id="app"></div>

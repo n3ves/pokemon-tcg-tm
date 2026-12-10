@@ -6,7 +6,9 @@ function resolveDiv(tp) {
     const gp = pid ? G.players.find(x => x.playerId === pid || x.id === pid) : null;
     if (gp && gp.division) return gp.division;
   }
-  return tp.division || 'Masters';
+  // imports antigos gravavam no singular (Junior/Senior/Master)
+  const legado = { Junior:'Juniors', Senior:'Seniors', Master:'Masters' };
+  return legado[tp.division] || tp.division || 'Masters';
 }
 
 // Enriquece o array de players de um torneio com a divisão atual do cadastro
@@ -1115,8 +1117,8 @@ function generateTDF(t) {
   ln.push(`\t<data>`);
   ln.push(`\t\t<name>${X(t.name)}</name>`);
   ln.push(`\t\t<id>${X(t.sanctionedId||'')}</id>`);
-  ln.push(`\t\t<city>${X(t.city||'')}</city>`);
-  ln.push(`\t\t<state>${X(t.state||'')}</state>`);
+  ln.push(`\t\t<city>${X(t.city||(typeof venueCityState==='function'?venueCityState(t.venueId).city:''))}</city>`);
+  ln.push(`\t\t<state>${X(t.state||(typeof venueCityState==='function'?venueCityState(t.venueId).state:''))}</state>`);
   ln.push(`\t\t<country>${X(orgCountry)}</country>`);
   ln.push(`\t\t<roundtime>${t.settings.timerMinutes||50}</roundtime>`);
   ln.push(`\t\t<finalsroundtime>75</finalsroundtime>`);

@@ -1,0 +1,21 @@
+{
+  "cleanUrls": false,
+  "rewrites": [
+    {
+      "source": "/overlay",
+      "destination": "/overlay.html"
+    },
+    {
+      "source": "/player.html",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/rank.html",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/((?!api/|js/|css/)[^.]*)",
+      "destination": "/index.html"
+    }
+  ]
+}

@@ -303,7 +303,7 @@ function _notifyRoundAdvance(tour) {
   // Tenta notificação nativa do browser se permitido
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     try {
-      new Notification('Jerry — Nova Rodada', { body: msg, icon: '/favicon.ico' });
+      new Notification('Zard — Nova rodada', { body: msg, icon: '/icon-192.png' });
     } catch(e) {}
   }
 }
@@ -311,7 +311,7 @@ function _notifyRoundAdvance(tour) {
 const SBRealtime = (function () {
   // Supabase Realtime usa o protocolo Phoenix/WebSocket
   // URL: wss://<project>.supabase.co/realtime/v1/websocket
-  const TABLES        = ['players', 'tournaments', 'venues'];
+  const TABLES        = ['players', 'tournaments', 'venues', 'timer_state'];
   const RECONNECT_MS  = [1000, 2000, 5000, 10000, 30000];
   let ws        = null;
   let ref       = 0;
@@ -376,6 +376,12 @@ const SBRealtime = (function () {
 
   function applyChange(table, eventType, newRow, oldRow) {
     if (typeof G === 'undefined' || typeof render !== 'function') return;
+    // timer da loja: tratado à parte (timer-online.js)
+    if (table === 'timer_state') {
+      if (newRow?.id === 'live') { if (typeof liveAplicar === 'function') liveAplicar(newRow); }
+      else if (newRow && typeof ztoAplicar === 'function') ztoAplicar(newRow);
+      return;
+    }
     var rowId = (newRow || oldRow || {}).id;
     // Ignora o eco das nossas próprias escritas
     if (isSuppressed(rowId)) {

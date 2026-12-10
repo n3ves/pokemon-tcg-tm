@@ -16,17 +16,19 @@ const DB = {
 let syncStatus = 'offline';
 let syncError  = '';
 
+// Frases da tela de carregamento (trocam a cada ~2s)
+const TCG_CARREGANDO = ['Embaralhando o deck…', 'Comprando a mão inicial…', 'Separando os 6 prêmios…', 'Procurando um Pokémon Básico…', 'Tirando cara ou coroa…', 'Organizando o banco…'];
 function setSyncStatus(s, msg='') {
   syncStatus = s; syncError = msg;
   const dot = document.getElementById('sync-dot');
   const lbl = document.getElementById('sync-lbl');
   if (dot) {
     dot.className = 'sync-dot ' + s;
-    const titles = { ok:'Realtime ativo — atualizações automáticas', syncing:'Sincronizando…', error:'Erro: '+msg, offline:'Offline (cache local)' };
+    const titles = { ok:'Mesa sincronizada — tudo atualiza ao vivo', syncing:'Jogando a carta…', error:'Erro: '+msg, offline:'Jogando offline (dados neste aparelho)' };
     dot.title = titles[s] || s;
   }
   if (lbl) {
-    const labels = { ok:'', syncing:'Salvando…', error:'Erro sync', offline:'Offline' };
+    const labels = { ok:'', syncing:'Salvando…', error:'Erro ao salvar', offline:'Offline' };
     lbl.textContent = labels[s] || '';
   }
 }
@@ -77,7 +79,46 @@ const G = {
 };
 
 function ct()  { return G.tours.find(t => t.id === G.tid) || null; }
-function nav(v, extra={}) { G.view = v; Object.assign(G, extra); render(); }
+function nav(v, extra={}) { G.view = v; Object.assign(G, extra); rotaGravar(); render(); }
+
+// ── Rotas: links diretos (/jogador/…, /torneio/…, /ranking, /eventos…) ──
+const ROTAS = { home:'/', tours:'/torneios', decklists:'/decklists', timer:'/timer', players:'/jogadores', ranking:'/ranking',
+  venues:'/locais', seasons:'/temporadas', freq:'/frequencia', outras:'/eventos', simulador:'/simulador', comparador:'/comparador', live:'/live', livedeck:'/live/deck', settings:'/config' };
+function rotaDaView() {
+  if (G.view === 'pdetail' && G.pid) return '/jogador/' + encodeURIComponent(G.pid);
+  if (G.view === 'tournament' && G.tid) return '/torneio/' + encodeURIComponent(G.tid);
+  return ROTAS[G.view] || null;
+}
+function rotaGravar() {
+  const r = rotaDaView();
+  if (!r || G._aplicandoRota) return;
+  if (location.pathname !== r) history.pushState(null, '', r);
+}
+function rotaAplicar() {
+  const path = decodeURIComponent(location.pathname.replace(/\/+$/, '')) || '/';
+  const qs = new URLSearchParams(location.search);
+  const seg = path.split('/').filter(Boolean);
+  const achaJogador = id => G.players.find(p => p.id === id || p.playerId === id);
+  G._aplicandoRota = true;
+  try {
+    if ((seg[0] === 'jogador' || seg[0] === 'player') && seg[1]) {
+      const gp = achaJogador(seg[1]); gp ? nav('pdetail', { pid: gp.id }) : nav('players');
+    } else if (seg[0] === 'player.html' && (qs.get('id') || qs.get('tour'))) {
+      if (qs.get('tour') && G.tours.some(t => t.id === qs.get('tour'))) openTour(qs.get('tour'));
+      else { const gp = achaJogador(qs.get('id')); gp ? nav('pdetail', { pid: gp.id }) : nav('home'); }
+    } else if (seg[0] === 'torneio' && seg[1]) {
+      G.tours.some(t => t.id === seg[1]) ? openTour(seg[1]) : nav('tours');
+    } else if (seg[0] === 'rank' || seg[0] === 'rank.html') {
+      nav('ranking');
+    } else {
+      const v = Object.keys(ROTAS).find(k => ROTAS[k] === path);
+      if (v && v !== G.view) nav(v);
+    }
+  } finally { G._aplicandoRota = false; }
+  // links antigos viram o endereço novo
+  const r = rotaDaView(); if (r && r !== location.pathname) history.replaceState(null, '', r + location.hash);
+}
+window.addEventListener('popstate', () => { if (!G.loading) rotaAplicar(); });
 function mtour(fn) {
   const t = ct(); if (!t) return;
   fn(t);
@@ -126,8 +167,6 @@ function saveCTFormState() {
   if (G.view !== 'ctour') return;
   G._ctd = G._ctd || {};
   G._ctd.name         = document.getElementById('ct-name')?.value         ?? G._ctd.name         ?? '';
-  G._ctd.city         = document.getElementById('ct-city')?.value         ?? G._ctd.city         ?? '';
-  G._ctd.state        = document.getElementById('ct-state')?.value        ?? G._ctd.state        ?? '';
   G._ctd.date         = document.getElementById('ct-date')?.value         ?? G._ctd.date         ?? '';
   G._ctd.sanctionedId = document.getElementById('ct-sanction')?.value     ?? G._ctd.sanctionedId ?? '';
   G._ctd.venueId      = document.getElementById('ct-venue')?.value        ?? G._ctd.venueId      ?? null;
@@ -214,11 +253,12 @@ function saveEditTour() {
   if (!name) return notify('Nome é obrigatório','err');
   mtour(t => {
     t.name        = name;
-    t.city        = document.getElementById('et-city')?.value?.trim()||'';
-    t.state       = document.getElementById('et-state')?.value?.trim()||'';
     t.date        = document.getElementById('et-date')?.value||'';
     t.sanctionedId= document.getElementById('et-sanction')?.value?.trim()||'';
     t.venueId     = document.getElementById('et-venue')?.value||null;
+    Object.assign(t, venueCityState(t.venueId));
+    const md      = document.getElementById('et-mode')?.value;
+    if (md) t.mode = md;
   });
   closeM();
   notify('Informações atualizadas','ok');
@@ -283,6 +323,26 @@ function yearToTdfBirth(bd) {
   if (!y) return '02/27/1990';
   return '02/27/' + y;
 }
+// Local padrão: o definido nas configurações, senão o ZardPoint, senão o único local ativo
+function defaultVenueId() {
+  const ativos = G.venues.filter(v => v.active !== false);
+  if (G.settings.defaultVenueId && ativos.some(v => v.id === G.settings.defaultVenueId)) return G.settings.defaultVenueId;
+  const chave = s => norm(s || '').replace(/[^a-z0-9]/g, '');
+  const zard = ativos.find(v => chave(v.name).includes('zardpoint') || chave(v.nickname).includes('zardpoint'));
+  if (zard) return zard.id;
+  return ativos.length === 1 ? ativos[0].id : null;
+}
+const DEFAULT_TOUR_MODE = 'cust';
+// Cidade e estado do torneio vêm do local
+function venueCityState(venueId) {
+  const v = G.venues.find(x => x.id === venueId);
+  return { city: v?.city || '', state: v?.state || '' };
+}
+function venueCityLabel(venueId) {
+  const { city, state } = venueCityState(venueId);
+  return [city, state].filter(Boolean).join(' / ');
+}
+
 function venueName(id) {
   if (!id) return '';
   const v = G.venues.find(x=>x.id===id);
@@ -382,29 +442,29 @@ function renderHome() {
 
   return `
 <div class="mb16">
-  <h1 style="font-size:22px">Dashboard</h1>
-  <p class="muted small mt4">Jerry v${VER} — Pokémon TCG Tournament Manager</p>
+  <h1>Dashboard</h1>
+  <p class="muted small mt4">Zard - Player Tracker v${VER}</p>
 </div>
 
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:24px">
   <div class="sc" style="cursor:pointer;padding:20px 16px" onclick="nav('players')">
-    <div class="sv" style="font-size:36px;color:var(--it)">${G.players.length}</div>
+    <div class="sv" style="font-size:32px;color:var(--it)">${G.players.length}</div>
     <div class="sl" style="font-size:12px;margin-top:6px"><i class="ti ti-users"></i> Jogadores</div>
   </div>
-  <div class="sc" style="cursor:pointer;padding:20px 16px;border-color:var(--st)" onclick="G.search='';nav('tours')">
-    <div class="sv" style="font-size:36px;color:var(--st)">${finished.length}</div>
+  <div class="sc" style="cursor:pointer;padding:20px 16px;--kpi:var(--c-ok)" onclick="G.search='';nav('tours')">
+    <div class="sv" style="font-size:32px;color:var(--st)">${finished.length}</div>
     <div class="sl" style="font-size:12px;margin-top:6px"><i class="ti ti-trophy"></i> Concluídos</div>
   </div>
-  <div class="sc" style="cursor:pointer;padding:20px 16px;border-color:var(--wt)" onclick="G.search='';nav('tours')">
-    <div class="sv" style="font-size:36px;color:var(--wt)">${active.length}</div>
+  <div class="sc" style="cursor:pointer;padding:20px 16px;--kpi:var(--c-warn)" onclick="G.search='';nav('tours')">
+    <div class="sv" style="font-size:32px;color:var(--wt)">${active.length}</div>
     <div class="sl" style="font-size:12px;margin-top:6px"><i class="ti ti-player-play"></i> Em andamento</div>
   </div>
-  <div class="sc" style="cursor:pointer;padding:20px 16px" onclick="G.search='';nav('tours')">
-    <div class="sv" style="font-size:36px;color:var(--t2)">${planned.length}</div>
+  <div class="sc" style="cursor:pointer;padding:20px 16px;--kpi:var(--c-neutral)" onclick="G.search='';nav('tours')">
+    <div class="sv" style="font-size:32px;color:var(--t2)">${planned.length}</div>
     <div class="sl" style="font-size:12px;margin-top:6px"><i class="ti ti-calendar"></i> Planejados</div>
   </div>
   <div class="sc" style="cursor:pointer;padding:20px 16px" onclick="nav('venues')">
-    <div class="sv" style="font-size:36px;color:var(--it)">${venues.length}</div>
+    <div class="sv" style="font-size:32px;color:var(--it)">${venues.length}</div>
     <div class="sl" style="font-size:12px;margin-top:6px"><i class="ti ti-building-store"></i> Locais</div>
   </div>
 </div>
@@ -450,6 +510,7 @@ ${renderCountdownCard()}
         <i class="ti ti-arrow-right muted"></i>
       </div>`).join('')}
     </div>`:''}
+    ${typeof renderHomeEventos === 'function' ? `<div style="margin-top:24px">${renderHomeEventos()}</div>` : ''}
   </div>
   <div class="fxc gap12">
     ${isLoggedIn()?`<div class="card">
@@ -461,6 +522,9 @@ ${renderCountdownCard()}
         <button class="btn fw jc" style="padding:11px" onclick="importTDF()">
           <i class="ti ti-file-code"></i> Importar campeonato (.tdf)
         </button>
+        <button class="btn fw jc" style="padding:11px" onclick="openLimitlessImport()">
+          <i class="ti ti-brand-limitless"></i> Importar do Limitless
+        </button>
         <button class="btn fw jc" style="padding:11px" onclick="importTour()">
           <i class="ti ti-cloud-download"></i> Restaurar backup (.json)
         </button>
@@ -470,6 +534,7 @@ ${renderCountdownCard()}
       </div>
     </div>`:''}
 
+    ${typeof renderHomeDestaques === 'function' ? renderHomeDestaques() : ''}
     <div class="card">
       <div class="fx sb2 mb10">
         <h3>🏆 Top 5 Ranking</h3>
@@ -494,6 +559,8 @@ ${renderCountdownCard()}
       })()}
     </div>
 
+    ${renderFreqHomeCard()}
+
     <div class="card">
       <div class="fx sb2 mb10">
         <h3>🃏 Top 5 Meta</h3>
@@ -501,12 +568,12 @@ ${renderCountdownCard()}
       </div>
       ${(() => {
         const archs = getGlobalArchStats().slice(0,5);
-        const archColors = ['#D85A30','#7F77DD','#1D9E75','#378ADD','#BA7517'];
+        const archColors = ['#e85d04','#f48c06','#faa307','#2ec4b6','#4895ef'];
         if (!archs.length) return '<div class="muted small tc">Nenhum deck registrado</div>';
         const maxMp = archs[0]?.mp || 1;
         return archs.map((a,i) => `
           <div class="fx gap8" style="padding:5px 0;border-bottom:0.5px solid var(--bd);align-items:center">
-            <span style="width:8px;height:8px;border-radius:2px;background:${archColors[i]};flex-shrink:0"></span>
+            ${deckIconsHtml(a.name,{size:22,cor:archColors[i]})}
             <span style="flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name)}</span>
             <div style="width:40px;height:3px;background:var(--s2);border-radius:2px;overflow:hidden">
               <div style="width:${Math.round(a.mp/maxMp*100)}%;height:100%;background:${archColors[i]}"></div>
@@ -585,20 +652,20 @@ function svgLineChart(data, opts={}) {
     `L${scaleX(0).toFixed(1)},${(pad.t+iH).toFixed(1)}Z`;
 
   // Point colors
-  const ptColors = data.map((_,i) => opts.pointColor ? opts.pointColor(data[i],i) : (opts.color||'#378ADD'));
+  const ptColors = data.map((_,i) => opts.pointColor ? opts.pointColor(data[i],i) : (opts.color||'#ea580c'));
 
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" xmlns="http://www.w3.org/2000/svg" style="display:block;overflow:visible">
     <defs><clipPath id="cp${Math.random().toString(36).slice(2,6)}"><rect x="${pad.l}" y="${pad.t}" width="${iW}" height="${iH}"/></clipPath></defs>
     ${yTicks.map(v=>`
-      <line x1="${pad.l}" x2="${pad.l+iW}" y1="${scaleY(v).toFixed(1)}" y2="${scaleY(v).toFixed(1)}" stroke="currentColor" stroke-opacity=".08" stroke-width="1"/>
-      <text x="${pad.l-6}" y="${scaleY(v).toFixed(1)}" text-anchor="end" dominant-baseline="middle" font-size="9" fill="currentColor" opacity=".5">${opts.formatY?opts.formatY(v):v}</text>`).join('')}
+      <line x1="${pad.l}" x2="${pad.l+iW}" y1="${scaleY(v).toFixed(1)}" y2="${scaleY(v).toFixed(1)}" stroke="var(--border)" stroke-width="1"/>
+      <text x="${pad.l-6}" y="${scaleY(v).toFixed(1)}" text-anchor="end" dominant-baseline="middle" font-size="9" fill="var(--text-muted)" font-family="var(--font-mono)">${opts.formatY?opts.formatY(v):v}</text>`).join('')}
     ${xLabels.filter((_,i)=>i%xStep===0).map((lbl,_,arr,idx)=>{
       const origIdx = xLabels.indexOf(lbl);
-      return `<text x="${scaleX(origIdx).toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="9" fill="currentColor" opacity=".5">${lbl.length>8?lbl.slice(0,8)+'…':lbl}</text>`;
+      return `<text x="${scaleX(origIdx).toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="9" fill="var(--text-muted)" font-family="var(--font-mono)">${lbl.length>8?lbl.slice(0,8)+'…':lbl}</text>`;
     }).join('')}
-    <path d="${fillPath}" fill="${opts.color||'#378ADD'}" opacity=".12"/>
-    <path d="${linePath}" fill="none" stroke="${opts.color||'#378ADD'}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-    ${data.map((v,i)=>`<circle cx="${scaleX(i).toFixed(1)}" cy="${scaleY(v).toFixed(1)}" r="3.5" fill="${ptColors[i]}" stroke="${opts.bg||'var(--bg)'}" stroke-width="1.5"/>`).join('')}
+    <path d="${fillPath}" fill="${opts.color||'#ea580c'}" opacity=".12"/>
+    <path d="${linePath}" fill="none" stroke="${opts.color||'#ea580c'}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    ${data.map((v,i)=>`<circle cx="${scaleX(i).toFixed(1)}" cy="${scaleY(v).toFixed(1)}" r="3.5" fill="${ptColors[i]}" stroke="${opts.bg||'var(--surface)'}" stroke-width="1.5"/>`).join('')}
   </svg>`;
 }
 
@@ -631,14 +698,14 @@ function svgBarChart(datasets, labels, opts={}) {
       if(bH>0) bars += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bH.toFixed(1)}" fill="${ds.color}" rx="1"/>`;
     });
     if(i%xStep===0)
-      bars += `<text x="${(x+barW/2).toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="9" fill="currentColor" opacity=".5">${lbl.length>8?lbl.slice(0,8)+'…':lbl}</text>`;
+      bars += `<text x="${(x+barW/2).toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="9" fill="var(--text-muted)" font-family="var(--font-mono)">${lbl.length>8?lbl.slice(0,8)+'…':lbl}</text>`;
   });
 
   const yTicks = [0, Math.round(maxV/2), maxV];
   const yLines = yTicks.map(v=>{
     const y = pad.t+iH-(v/maxV)*iH;
-    return `<line x1="${pad.l}" x2="${pad.l+iW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-opacity=".08" stroke-width="1"/>
-    <text x="${pad.l-4}" y="${y.toFixed(1)}" text-anchor="end" dominant-baseline="middle" font-size="9" fill="currentColor" opacity=".5">${v}</text>`;
+    return `<line x1="${pad.l}" x2="${pad.l+iW}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>
+    <text x="${pad.l-4}" y="${y.toFixed(1)}" text-anchor="end" dominant-baseline="middle" font-size="9" fill="var(--text-muted)" font-family="var(--font-mono)">${v}</text>`;
   }).join('');
 
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" xmlns="http://www.w3.org/2000/svg" style="display:block">
@@ -777,32 +844,32 @@ ${history.length === 0 ? `
   <div class="card">
     <div class="lbl mb10">Win rate por loja</div>
     <div style="display:flex;gap:12px;font-size:11px;color:var(--t2);margin-bottom:8px">
-      <span style="display:flex;align-items:center;gap:4px"><span style="width:10px;height:2px;background:#378ADD;display:inline-block"></span>Win rate %</span>
+      <span style="display:flex;align-items:center;gap:4px"><span style="width:10px;height:2px;background:#ea580c;display:inline-block"></span>Win rate %</span>
     </div>
-    ${svgLineChart(chartVenueWR,{w:440,h:150,min:0,max:100,color:"#378ADD",labels:chartVenueLabels,formatY:v=>v+"%",pointColor:(v)=>v>=50?"#639922":"#E24B4A"})}
+    ${svgLineChart(chartVenueWR,{w:440,h:150,min:0,max:100,color:"#ea580c",labels:chartVenueLabels,formatY:v=>v+"%",pointColor:(v)=>v>=50?"#2ec4b6":"#e63946"})}
   </div>
   <div class="card">
     <div class="lbl mb10">Resultados por loja</div>
     <div style="display:flex;gap:12px;font-size:11px;color:var(--t2);margin-bottom:8px">
-      <span style="display:flex;align-items:center;gap:4px"><span style="width:10px;height:10px;border-radius:2px;background:#639922;display:inline-block"></span>V</span>
-      <span style="display:flex;align-items:center;gap:4px"><span style="width:10px;height:10px;border-radius:2px;background:#E24B4A;display:inline-block"></span>D</span>
-      <span style="display:flex;align-items:center;gap:4px"><span style="width:10px;height:10px;border-radius:2px;background:#BA7517;display:inline-block"></span>E</span>
+      <span style="display:flex;align-items:center;gap:4px"><span style="width:10px;height:10px;border-radius:2px;background:#2ec4b6;display:inline-block"></span>V</span>
+      <span style="display:flex;align-items:center;gap:4px"><span style="width:10px;height:10px;border-radius:2px;background:#e63946;display:inline-block"></span>D</span>
+      <span style="display:flex;align-items:center;gap:4px"><span style="width:10px;height:10px;border-radius:2px;background:#faa307;display:inline-block"></span>E</span>
     </div>
-    ${svgBarChart([{data:chartVenueW,color:"#639922"},{data:chartVenueT,color:"#BA7517"},{data:chartVenueL,color:"#E24B4A"}],chartVenueLabels,{w:440,h:150})}
+    ${svgBarChart([{data:chartVenueW,color:"#2ec4b6"},{data:chartVenueT,color:"#faa307"},{data:chartVenueL,color:"#e63946"}],chartVenueLabels,{w:440,h:150})}
   </div>
 </div>
 
 <div class="g2 gap16 mb16">
   <div class="card">
     <div class="lbl mb10">Posição final (por data)</div>
-    ${svgLineChart(chartPos.map(v=>-v),{w:440,h:150,min:-Math.max(...chartPos,4),max:-1,color:"#7F77DD",labels:chartDateLabels,formatY:v=>"#"+(-v),pointColor:(_,i)=>chartPos[i]===1?"#639922":"#7F77DD"})}
+    ${svgLineChart(chartPos.map(v=>-v),{w:440,h:150,min:-Math.max(...chartPos,4),max:-1,color:"#4895ef",labels:chartDateLabels,formatY:v=>"#"+(-v),pointColor:(_,i)=>chartPos[i]===1?"#2ec4b6":"#4895ef"})}
   </div>
   <div class="card">
     <div class="lbl mb10">Distribuição total</div>
     <div style="display:flex;align-items:center;gap:16px">
-      <div style="flex-shrink:0">${svgDonut([tw,tl,tt],["#639922","#E24B4A","#BA7517"],140)}</div>
+      <div style="flex-shrink:0">${svgDonut([tw,tl,tt],["#2ec4b6","#e63946","#faa307"],140)}</div>
       <div style="flex:1">
-        ${[['#639922','Vitórias',tw],['#E24B4A','Derrotas',tl],['#BA7517','Empates',tt]].map(([c,l,v])=>`
+        ${[['#2ec4b6','Vitórias',tw],['#e63946','Derrotas',tl],['#faa307','Empates',tt]].map(([c,l,v])=>`
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
           <span style="width:10px;height:10px;border-radius:2px;background:${c};flex-shrink:0"></span>
           <span style="flex:1;font-size:13px;color:var(--t2)">${l}</span>
@@ -827,6 +894,10 @@ ${missingDeck.length>0?`
     </div>
   </div>
 </div>`:''}
+
+${renderPlayerConquistas(gp)}
+${renderPlayerNumeros(gp)}
+${renderPlayerMatchups(gp)}
 
 <div class="g2 gap16 mb16">
   <div>
@@ -874,18 +945,24 @@ ${missingDeck.length>0?`
   <div>
     <div style="display:flex;flex-direction:column;gap:12px">
       <div>
-        <h2 class="mb12">Decks jogados</h2>
+        <h2 class="mb12">Decks jogados <span class="muted small" style="font-weight:400">· win rate por deck</span></h2>
         <div class="card">
         ${archRanked.map(([name,count],i)=>{
-          const colors=['#D85A30','#7F77DD','#1D9E75','#378ADD','#BA7517','#D4537E','#888780','#639922'];
-          const color = name==='N/A' ? '#9ca3af' : colors[i%colors.length];
+          const colors=['#e85d04','#f48c06','#faa307','#2ec4b6','#4895ef','#9b5de5','#e63946','#48cae4'];
+          const color = name==='N/A' ? '#94a3b8' : colors[i%colors.length];
           return `<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:0.5px solid var(--bd)">
-            <span style="width:10px;height:10px;border-radius:2px;background:${color};flex-shrink:0"></span>
+            ${deckIconsHtml(name,{size:22,cor:color})}
             <span style="flex:1;font-size:13px${name==='N/A'?';color:var(--t2);font-style:italic':''}">${esc(name)}</span>
             <div style="width:70px;height:4px;background:var(--s2);border-radius:2px;overflow:hidden">
               <div style="width:${Math.round(count/archRanked[0][1]*100)}%;height:100%;background:${color}"></div>
             </div>
-            <span class="muted small">${count}x</span>
+            <span class="muted small" title="Torneios com esse deck">${count}x</span>
+            ${(()=>{ const hs=history.filter(h=>(h.tp.deckArchetype||'N/A')===name);
+              const w=hs.reduce((s,h)=>s+h.s.w,0), l=hs.reduce((s,h)=>s+h.s.l,0), t=hs.reduce((s,h)=>s+h.s.t,0), n=w+l+t;
+              if(!n) return '';
+              const wr=Math.round(w/n*100);
+              return `<span class="mono muted" style="font-size:11px;width:62px;text-align:right" title="Vitórias-Derrotas-Empates">${w}-${l}-${t}</span>
+                <span class="badge ${wr>=50?'bs':'bd'}" style="font-size:11px;min-width:42px;justify-content:center" title="Win rate: vitórias ÷ partidas">${wr}%</span>`; })()}
           </div>`;
         }).join('')}
         </div>
@@ -994,7 +1071,7 @@ function toggleArchResults(archName) {
     : '<i class="ti ti-chevron-up"></i>';
 }
 
-function renderGlobalDecklists() {
+function renderDecklistsGeral() {
   const archs   = getGlobalArchStats();
   const q       = norm(G.search);
   const byPts   = !G._deckView || G._deckView === 'pts';
@@ -1002,7 +1079,7 @@ function renderGlobalDecklists() {
     .filter(a => !q || norm(a.name).includes(q))
     .sort((a,b) => byPts ? (b.mp - a.mp) : (b.count - a.count));
   const total    = archs.reduce((s,a) => s+a.count, 0);
-  const archColors = ['#D85A30','#7F77DD','#1D9E75','#378ADD','#BA7517','#D4537E','#888780','#639922','#993C1D','#534AB7'];
+  const archColors = ['#e85d04','#f48c06','#faa307','#2ec4b6','#4895ef','#9b5de5','#e63946','#48cae4','#9d6bce','#94a3b8'];
 
   return `
 <div class="fx sb2 mb16">
@@ -1019,6 +1096,9 @@ function renderGlobalDecklists() {
         <i class="ti ti-coins"></i> Pontos
       </button>
     </div>
+    <button class="btn" onclick="openDeckIconImport()" title="Colar a página Decks do Limitless para pegar os ícones">
+      <i class="ti ti-photo-down"></i> Importar ícones
+    </button>
     <button class="btn btn-p" onclick="openArchModal(null)">
       <i class="ti ti-plus"></i> Novo deck
     </button>
@@ -1061,7 +1141,7 @@ ${filtered.length === 0 ? `
           return `<tr style="cursor:pointer" onclick="toggleArchResults('${esc(a.name).replace(/'/g,'')}')">
             <td class="muted mono" style="font-size:11px">${i+1}</td>
             <td><div class="fx gap8">
-              <span style="width:10px;height:10px;border-radius:2px;background:${color};flex-shrink:0"></span>
+              ${deckIconsHtml(a.name,{size:24,cor:color})}
               <span style="font-weight:500">${esc(a.name)}</span>
             </div></td>
             <td><div class="fx gap6">
@@ -1128,7 +1208,7 @@ ${filtered.length === 0 ? `
         const color = archColors[archs.indexOf(a) % archColors.length];
         const maxC = filtered[0]?.count||1;
         return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:0.5px solid var(--bd)">
-          <span style="width:8px;height:8px;border-radius:2px;background:${color};flex-shrink:0"></span>
+          ${deckIconsHtml(a.name,{size:20,cor:color})}
           <span style="flex:1;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(a.name)}</span>
           <div style="width:50px;height:4px;background:var(--s2);border-radius:2px;overflow:hidden">
             <div style="width:${Math.round(a.count/maxC*100)}%;height:100%;background:${color}"></div>
@@ -1149,7 +1229,7 @@ function renderDeckPlayerList(t, filter) {
 
   if (!players.length) return `<div class="empty"><p>Nenhum jogador encontrado</p></div>`;
 
-  const archColors = ['#D85A30','#7F77DD','#1D9E75','#378ADD','#BA7517','#D4537E','#888780','#639922'];
+  const archColors = ['#e85d04','#f48c06','#faa307','#2ec4b6','#4895ef','#9b5de5','#e63946','#48cae4'];
   const archColorMap = {};
   let ci = 0;
   t.players.forEach(p => {
@@ -1167,8 +1247,8 @@ function renderDeckPlayerList(t, filter) {
         <div class="muted small">${p.division}</div>
       </div>
       ${p.deckArchetype ? `
-        <span style="background:${archColorMap[p.deckArchetype]||'#888'}22;color:${archColorMap[p.deckArchetype]||'#888'};
-          border:0.5px solid ${archColorMap[p.deckArchetype]||'#888'}44;
+        <span style="background:${archColorMap[p.deckArchetype]||'#94a3b8'}22;color:${archColorMap[p.deckArchetype]||'#94a3b8'};
+          border:0.5px solid ${archColorMap[p.deckArchetype]||'#94a3b8'}44;
           padding:3px 10px;border-radius:8px;font-size:12px;font-weight:500;white-space:nowrap">
           ${esc(p.deckArchetype)}
         </span>
@@ -1357,7 +1437,7 @@ function openPrintWindow(html, title) {
     @page { size: A4; margin: 12mm 14mm; }
   }
   .no-print {
-    background: #1d4ed8; color: #fff; border: none; padding: 10px 20px;
+    background: #ea580c; color: #fff; border: none; padding: 10px 20px;
     font-size: 14px; cursor: pointer; border-radius: 6px; margin: 12px;
     display: block;
   }
@@ -1886,7 +1966,7 @@ function applyTimerConfig() {
 function renderSettings() {
   const s = G.settings;
   const statusColor = syncStatus==='ok'?'bs':syncStatus==='error'?'bd':syncStatus==='syncing'?'bw':'bn';
-  const statusLabel = syncStatus==='ok'?'Sincronizado com Supabase':syncStatus==='error'?`Erro: ${syncError}`:syncStatus==='syncing'?'Sincronizando…':'Offline (cache local)';
+  const statusLabel = syncStatus==='ok'?'Sincronizado':syncStatus==='error'?`Erro: ${syncError}`:syncStatus==='syncing'?'Sincronizando…':'Offline (cache local)';
   return `
 <h1 class="mb20">Configurações globais</h1>
 <div style="max-width:540px">
@@ -1894,7 +1974,7 @@ function renderSettings() {
 <div class="card mb16" style="border-color:var(--it)">
   <div class="fx gap8 mb12">
     <i class="ti ti-database" style="color:var(--it);font-size:20px"></i>
-    <h3>Supabase</h3>
+    <h3>Banco de dados</h3>
     <span class="badge ${statusColor} ml">${statusLabel}</span>
   </div>
   <div class="well mb12" style="font-size:12px">
@@ -1902,7 +1982,7 @@ function renderSettings() {
     <div class="mono">${SB_URL}</div>
   </div>
   <div class="fxc gap8">
-    <button class="btn btn-p btn-sm" onclick="reloadFromSupabase()"><i class="ti ti-refresh"></i> Recarregar do Supabase</button>
+    <button class="btn btn-p btn-sm" onclick="reloadFromSupabase()"><i class="ti ti-refresh"></i> Recarregar dados</button>
     <button class="btn btn-sm" onclick="forceSyncAll()"><i class="ti ti-cloud-upload"></i> Forçar sync completo</button>
   </div>
   <div class="sep"></div>
@@ -1940,7 +2020,7 @@ async function reloadFromSupabase() {
     G.tours   = (sbT||[]).map(SB.rowT);
     G.tours.forEach(t=>{if(!t._timer)t._timer=(t.settings?.timerMinutes||50)*60;t._timerOn=false;});
     DB.save(SK.PL, G.players); DB.save(SK.TN, G.tours);
-    setSyncStatus('ok'); notify('Dados recarregados do Supabase','ok');
+    setSyncStatus('ok'); notify('Dados recarregados','ok');
   } catch(e) { setSyncStatus('error',e.message); notify('Erro: '+e.message,'err'); }
   G.loading=false; render();
 }
@@ -1956,7 +2036,7 @@ async function forceSyncAll() {
 
 function renderModal() {
   const m = G.modal;
-  let body = '', maxW = '480px';
+  let body = '', maxW = '';
 
   if (m.type === 'player') {
     const p = m.id ? G.players.find(x=>x.id===m.id) : null;
@@ -1992,18 +2072,20 @@ function renderModal() {
 <div class="mtitle"><i class="ti ti-edit"></i> Editar informações do torneio</div>
 <div class="f"><label>Nome *</label><input id="et-name" value="${esc(t?.name||'')}"></div>
 <div class="g2">
-  <div class="f"><label>Cidade</label><input id="et-city" value="${esc(t?.city||'')}"></div>
-  <div class="f"><label>Estado</label><input id="et-state" value="${esc(t?.state||'')}"></div>
-</div>
-<div class="g2">
   <div class="f"><label>Data</label><input type="date" id="et-date" value="${t?.date||''}"></div>
   <div class="f"><label>ID Sancionada</label><input id="et-sanction" placeholder="##-##-######" value="${esc(t?.sanctionedId||'')}" style="font-family:var(--mono)"></div>
 </div>
-<div class="f"><label>Local</label>
-  <select id="et-venue">
-    <option value="">Sem local</option>
-    ${G.venues.filter(v=>v.active!==false).map(v=>`<option value="${v.id}" ${(t?.venueId||'')=== v.id?'selected':''}>${esc(v.name)}${v.city?' — '+esc(v.city):''}</option>`).join('')}
+<div class="f"><label>Tipo de torneio</label>
+  <select id="et-mode">
+    ${TOUR_MODES.map(md=>`<option value="${md.id}" ${(t?.mode||DEFAULT_TOUR_MODE)===md.id?'selected':''}>${md.name}</option>`).join('')}
   </select>
+</div>
+<div class="f"><label>Local</label>
+  <select id="et-venue" onchange="document.getElementById('et-cidade').textContent=venueCityLabel(this.value)||'—'">
+    <option value="">Sem local</option>
+    ${G.venues.filter(v=>v.active!==false).map(v=>`<option value="${v.id}" ${(t?.venueId||defaultVenueId()||'')=== v.id?'selected':''}>${esc(v.name)}${v.city?' — '+esc(v.city):''}</option>`).join('')}
+  </select>
+  <div class="muted small mt4"><i class="ti ti-map-pin"></i> Cidade/estado: <span id="et-cidade">${esc(venueCityLabel(t?.venueId||defaultVenueId())||'—')}</span> <span style="opacity:.7">(vem do local)</span></div>
 </div>
 <div class="fx gap6" style="justify-content:flex-end;margin-top:4px">
   <button class="btn" onclick="closeM()">Cancelar</button>
@@ -2018,6 +2100,10 @@ function renderModal() {
   if (m.type === 'timer-config')   { body = renderTimerConfigModal(); maxW = '420px'; }
   if (m.type === 'link-players')   { body = renderLinkPlayersModal(); maxW = '560px'; }
   if (m.type === 'edit-pairing')    { body = renderEditPairingModal(); maxW = '480px'; }
+  if (m.type === 'meu-resumo') { body = renderMeuResumoModal(); maxW = '640px'; }
+  if (m.type === 'deck-icons') { body = renderDeckIconImportModal(); maxW = '620px'; }
+  if (m.type === 'resumo') { body = renderResumoModal(); maxW = '620px'; }
+  if (m.type === 'limitless-import') { body = renderLimitlessModal(); maxW = G.modal?.step==='map' ? '920px' : '640px'; }
 
   if (m.type === 'judge') {
     const t = ct(), rnd = t?.rounds[t.currentRound-1];
@@ -2041,7 +2127,7 @@ function renderModal() {
 </div>`;
   }
 
-  return `<div class="mbg" onclick="if(event.target===this)closeM()"><div class="mbox">${body}</div></div>`;
+  return `<div class="mbg" onclick="if(event.target===this)closeM()"><div class="mbox" ${typeof maxW!=='undefined'&&maxW?`style="max-width:${maxW}"`:''}>${body}</div></div>`;
 }
 
 function autoDivM(yr) { const d=inferDiv(yr); const s=document.getElementById('m-div'); if(s)s.value=d; }
@@ -2058,34 +2144,53 @@ function render() {
   if (G.loading) {
     app.innerHTML = `
     <div class="loading-screen">
-      <div class="spinner"></div>
-      <span style="color:var(--t2);font-size:14px">Conectando ao Supabase…</span>
+      <img src="/logo-160.png" alt="ZardPoint" class="loading-logo">
+      <span style="color:var(--t2);font-size:14px">${esc(TCG_CARREGANDO[Math.floor(Date.now() / 1800) % TCG_CARREGANDO.length])}</span>
       ${G.loadError?`<div class="badge bd mt8">${esc(G.loadError)}</div><button class="btn btn-sm mt8" onclick="loadOffline()">Continuar offline</button>`:''}
     </div>`;
+    clearTimeout(G._tmLoad); G._tmLoad = setTimeout(() => { if (G.loading) render(); }, 1800);
     return;
   }
 
   const isTour = G.view === 'tournament';
 
-  const navItems = [
-    { icon:'ti-home',   label:'Home',       view:'home' },
-    { icon:'ti-users',  label:'Jogadores',  view:'players' },
-    { icon:'ti-trophy', label:'Torneios',   view:'tours' },
-    { icon:'ti-cards',  label:'Decklists',  view:'decklists' },
-    { icon:'ti-building-store', label:'Locais', view:'venues' },
-    { icon:'ti-calendar-month', label:'Temporadas', view:'seasons' },
-    { icon:'ti-medal',  label:'Ranking', view:'ranking' },
-    null,
-    ...(isLoggedIn() ? [{ icon:'ti-settings',label:'Config.',   view:'settings' }] : []),
+  // Menu lateral em grupos; o último grupo (Config.) fica preso no rodapé
+  const navGroups = [
+    { items: [{ icon:'ti-home', label:'Home', view:'home' }] },
+    { label:'Competição', items: [
+      { icon:'ti-trophy', label:'Torneios',  view:'tours' },
+      { icon:'ti-cards',  label:'Decklists', view:'decklists' },
+      { icon:'ti-clock-hour-4', label:'Timer',  view:'timer' },
+      { icon:'ti-cards',        label:'Simulador', view:'simulador' },
+      { icon:'ti-git-compare',  label:'Comparador', view:'comparador' },
+      ...(isLoggedIn() ? [{ icon:'ti-broadcast', label:'Live', view:'live' }] : []),
+    ]},
+    { label:'Comunidade', items: [
+      { icon:'ti-users', label:'Jogadores', view:'players' },
+      { icon:'ti-medal', label:'Ranking',   view:'ranking' },
+    ]},
+    { label:'Loja', items: [
+      { icon:'ti-building-store', label:'Locais',     view:'venues' },
+      { icon:'ti-calendar-month', label:'Temporadas', view:'seasons' },
+      { icon:'ti-flame',          label:'Frequência', view:'freq' },
+      { icon:'ti-calendar-event', label:'Eventos Próximos', view:'outras' },
+      { icon:'ti-shopping-bag',   label:'Loja ZardPoint', href:'https://www.zardpoint.com.br/' },
+    ]},
+    ...(isLoggedIn() ? [{ bottom:true, items: [{ icon:'ti-settings', label:'Config.', view:'settings' }] }] : []),
   ];
+  const ativo = v => G.view===v || (v==='players'&&G.view==='pdetail') || (v==='venues'&&G.view==='vdetail') || (v==='tours'&&G.view==='ctour');
 
-  const sidebar = !isTour ? `<div class="sb">
-    ${navItems.map(n => n===null
-      ? `<div style="height:8px"></div>`
-      : `<div class="ni ${G.view===n.view?'on':''}" onclick="nav('${n.view}');G.search='';closeSidebar()">
-          <i class="ti ${n.icon}"></i>${n.label}</div>`
-    ).join('')}
-  </div>` : '';
+  const sidebar = !isTour ? `<nav class="sb ${sbMini()?'mini':''}">
+    ${navGroups.map(g => `
+    <div class="ng ${g.bottom?'ng-bottom':''}">
+      ${g.label ? `<div class="ns"><span>${g.label}</span></div>` : ''}
+      ${g.items.map(n => n.href
+        ? `<a class="ni" href="${n.href}" target="_blank" rel="noopener" title="${n.label}" style="text-decoration:none;color:inherit">
+          <i class="ti ${n.icon}"></i><span class="ni-lbl">${n.label}</span><i class="ti ti-external-link ni-ext"></i></a>`
+        : `<div class="ni ${ativo(n.view)?'on':''}" title="${n.label}" onclick="nav('${n.view}');G.search='';closeSidebar()">
+          <i class="ti ${n.icon}"></i><span class="ni-lbl">${n.label}</span></div>`).join('')}
+    </div>`).join('')}
+  </nav>` : '';
 
   let content = '';
   if (G.view==='home')        content = renderHome();
@@ -2099,6 +2204,14 @@ function render() {
   else if (G.view==='tournament') content = renderTour();
   else if (G.view==='seasons')  content = renderSeasons();
   else if (G.view==='ranking')   content = renderRanking();
+  else if (G.view==='freq')      content = renderFrequencia();
+  else if (G.view==='outras')    content = renderOutrasLojas();
+  else if (G.view==='simulador') content = renderSimulador();
+  else if (G.view==='comparador') content = renderComparador();
+  else if (G.view==='live')      content = renderLive();
+  else if (G.view==='livedeck')  content = renderLiveDeck();
+  else if (G.view==='timer')     content = renderTimerPage();
+  else if (G.view==='timercontrole') content = renderTimerControle();
   else if (G.view==='settings') content = renderSettings();
 
 
@@ -2106,7 +2219,7 @@ function render() {
   app.innerHTML = `
   <div id="sb-overlay" class="sb-overlay" onclick="closeSidebar()"></div>
   ${!isTour ? `<div class="tb">
-    <button class="ib hamburger" onclick="toggleSidebar()" style="font-size:20px;margin-right:4px"><i class="ti ti-menu-2"></i></button><strong style="font-size:15px;letter-spacing:-.3px">🎴 Jerry</strong>
+    <button class="ib hamburger" onclick="toggleSidebar()" title="Recolher/expandir menu" aria-label="Menu" style="font-size:20px;margin-right:4px"><i class="ti ti-menu-2"></i></button><span class="brand"><img class="brand-logo" src="/logo-160.png" alt="ZardPoint" width="34" height="34">Zard<span class="brand-sub">Player Tracker</span></span>
     <span class="badge bn" style="font-size:10px">v${VER}</span>
     ${G._lastSync ? `<span class="muted" style="font-size:10px" title="Última sincronização">⟳ ${new Date(G._lastSync).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span>` : ''}
     <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
@@ -2116,6 +2229,7 @@ function render() {
         : `<button class="btn btn-xs btn-p" onclick="G.modal={type:'login'};render()" style="gap:4px">
              <i class="ti ti-lock" style="font-size:13px"></i> Entrar
            </button>`}
+      <button class="ib" onclick="toggleTheme()" title="Alternar tema" aria-label="Alternar tema"><i class="ti ${document.documentElement.classList.contains('dark')?'ti-sun':'ti-moon'} theme-ico"></i></button>
       <span class="sync-dot ${syncStatus}" id="sync-dot" title="${esc(syncError)}"></span>
     </div>
   </div>` : ''}
@@ -2126,9 +2240,9 @@ function render() {
       ${content}
       ${!isTour ? `<footer style="margin-top:32px;padding:16px 0 8px;border-top:1px solid var(--bd);text-align:center">
         <div class="muted" style="font-size:11px;line-height:1.6">
-          <strong>Jerry</strong> v${VER} — Ferramenta não oficial criada por players, para players.<br>
+          <strong>Zard - Player Tracker</strong> v${VER} — Ferramenta não oficial criada por players, para players.<br>
           Não é afiliada, endossada ou aprovada pela Pokémon Company International.<br>
-          Desenvolvido por <strong>Daniel Neves</strong> (<a href="https://instagram.com/nevesvailan" target="_blank" style="color:var(--it)">@nevesvailan</a>) · Apoio: <strong>Eric Arruda</strong> e <strong>Vinicius Junger</strong>
+          <a href="https://www.zardpoint.com.br/" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600">zardpoint.com.br</a> · Desenvolvido por <strong>Daniel Neves</strong> (<a href="https://instagram.com/nevesvailantcg" target="_blank" style="color:var(--it)">@nevesvailantcg</a>) · Apoio: <strong>Eric Arruda</strong> e <strong>Vinicius Junger</strong>
         </div>
       </footer>` : ''}
     </div>
@@ -2291,12 +2405,12 @@ function createTour() {
   const d = G._ctd||{};
   const t = {
     id: uid(), createdAt: Date.now(),
-    name, city: document.getElementById('ct-city')?.value?.trim()||'',
-    state: document.getElementById('ct-state')?.value?.trim()||'',
+    name,
+    ...venueCityState(document.getElementById('ct-venue')?.value||null),
     date: document.getElementById('ct-date')?.value||'',
     sanctionedId: document.getElementById('ct-sanction')?.value?.trim()||'',
       venueId: document.getElementById('ct-venue')?.value||null,
-    mode: d.mode||'cup',
+    mode: d.mode||DEFAULT_TOUR_MODE,
     status: 'registration',
     players:[], rounds:[], currentRound:0, topBracket:null,
     settings: {
@@ -2732,6 +2846,9 @@ Object.assign(window, {
   printPairings, printMatchSlips, printStandings,
   updatePlayersList, updateToursList, updateDecksList, updateVenuesList,
   openVenueModal, saveVenueModal, deleteVenue,
+  openLimitlessImport, parseLimitlessInput, confirmLimitlessImport,
+  updateLimitlessMeta, renderLimitlessModal,
+  limLink, limStartCreate, limCancelCreate, limSaveCreate, limAutoDiv,
 });
 
 // ── Init ─────────────────────────────────────────────────────
@@ -2808,7 +2925,7 @@ function updateDecksList(q) {
     .filter(a => !nq || norm(a.name).includes(nq))
     .sort((a,b) => byPts ? (b.mp - a.mp) : (b.count - a.count));
   const total      = archs.reduce((s,a) => s+a.count, 0);
-  const archColors = ['#D85A30','#7F77DD','#1D9E75','#378ADD','#BA7517','#D4537E','#888780','#639922','#993C1D','#534AB7'];
+  const archColors = ['#e85d04','#f48c06','#faa307','#2ec4b6','#4895ef','#9b5de5','#e63946','#48cae4','#9d6bce','#94a3b8'];
   const el = document.getElementById('decks-table-body');
   if (!el) { render(); return; }
 
@@ -2822,7 +2939,7 @@ function updateDecksList(q) {
     return `<tr style="cursor:pointer" onclick="toggleArchResults('${esc(a.name).replace(/'/g,'')}')">
       <td class="muted mono" style="font-size:11px">${i+1}</td>
       <td><div class="fx gap8">
-        <span style="width:10px;height:10px;border-radius:2px;background:${color};flex-shrink:0"></span>
+        ${deckIconsHtml(a.name,{size:24,cor:color})}
         <span style="font-weight:500">${esc(a.name)}</span>
       </div></td>
       <td><div class="fx gap6">
@@ -2977,9 +3094,19 @@ function saveArchModal(oldName) {
   G.settings.archetypes = G.settings.archetypes || [];
   // Normalize any existing objects back to strings
   G.settings.archetypes = G.settings.archetypes.map(a => typeof a === 'object' ? a.name : a);
+  // ícones definidos à mão (vazio = usar o que veio do Limitless)
+  const icones = (document.getElementById('arch-icons')?.value||'').split(',').map(s=>s.trim()).filter(Boolean).slice(0,2);
+  G.settings.archetypeIcons = G.settings.archetypeIcons || {};
+  if (oldName && oldName!==name) delete G.settings.archetypeIcons[oldName];
+  if (icones.length) G.settings.archetypeIcons[name] = icones; else delete G.settings.archetypeIcons[name];
+  // grava também nos torneios, para os ícones irem junto na sincronização
+  let mudouTorneio = false;
+  if (icones.length) G.tours.forEach(t => t.players.forEach(p => {
+    if (p.deckArchetype === (oldName||name)) { p.deckIcons = icones.map(deckSpriteUrl); mudouTorneio = true; }
+  }));
   if (oldName) {
     G.tours.forEach(t => {
-      t.players.forEach(p => { if(p.deckArchetype===oldName) p.deckArchetype=name; });
+      t.players.forEach(p => { if(p.deckArchetype===oldName) { p.deckArchetype=name; mudouTorneio = true; } });
     });
     G.settings.archetypes = G.settings.archetypes.map(a => a===oldName?name:a);
     DB.save(SK.TN, G.tours);
@@ -2988,6 +3115,7 @@ function saveArchModal(oldName) {
   }
   G.settings.archetypes.sort((a,b)=>a.localeCompare(b,'pt'));
   DB.save(SK.ST, G.settings);
+  if (mudouTorneio) saveAll();
   closeM(); notify('Salvo','ok');
 }
 
@@ -3264,9 +3392,18 @@ function renderArchModal() {
   const name = m.name || '';
   return `
 <div class="mtitle"><i class="ti ti-cards"></i> ${name?'Editar deck':'Novo deck'}</div>
-<div class="f mb16">
+<div class="f mb12">
   <label>Nome do deck *</label>
   <input id="arch-name" value="${esc(name)}" autofocus>
+</div>
+<div class="f mb16">
+  <label>Pokémon do ícone (até 2)</label>
+  <div class="fx gap8" style="align-items:center">
+    <input id="arch-icons" placeholder="ex: dragapult, dusknoir" value="${esc((G.settings.archetypeIcons?.[name]||[]).join(', '))}"
+      oninput="document.getElementById('arch-prev').innerHTML=this.value.split(',').map(deckSpriteUrl).filter(Boolean).slice(0,2).map(u=>'<img src=&quot;'+u+'&quot; onerror=&quot;this.remove()&quot;>').join('')">
+    <span id="arch-prev" class="dk-ic" style="--dk:32px;min-width:70px">${deckIcons(name).map(u=>`<img src="${esc(u)}" onerror="this.remove()">`).join('')}</span>
+  </div>
+  <div class="muted small mt4">Nome do Pokémon em inglês, como no Limitless (ex.: <span class="mono">zoroark</span>, <span class="mono">lucario-mega</span>, <span class="mono">raging-bolt</span>), ou a URL da imagem. Em branco, usa o ícone automático.</div>
 </div>
 <div class="fx gap6" style="justify-content:flex-end">
   <button class="btn" onclick="closeM()">Cancelar</button>
@@ -3275,14 +3412,16 @@ function renderArchModal() {
 </div>`;
 }
 
+const TOUR_MODES = [
+  {id:'lc',  name:'League Challenge', desc:'Swiss sem top cut'},
+  {id:'cup', name:'League Cup',       desc:'Swiss + top cut'},
+  {id:'one', name:'Championship',     desc:'Premier Event'},
+  {id:'cust',name:'Personalizado',    desc:'Config. livre'},
+];
+
 function renderCreateTour() {
   const d = G._ctd || {};
-  const modes = [
-    {id:'lc',  name:'League Challenge', desc:'Swiss sem top cut'},
-    {id:'cup', name:'League Cup',       desc:'Swiss + top cut'},
-    {id:'one', name:'Championship',     desc:'Premier Event'},
-    {id:'cust',name:'Personalizado',    desc:'Config. livre'},
-  ];
+  const modes = TOUR_MODES;
   return `
 <div class="fx gap12 mb20">
   <button class="btn btn-sm" onclick="nav('tours')"><i class="ti ti-arrow-left"></i> Voltar</button>
@@ -3292,22 +3431,20 @@ function renderCreateTour() {
 <div class="card mb16">
   <h3 class="mb16">Informações</h3>
   <div class="f"><label>Nome *</label><input id="ct-name" placeholder="Liga Cup Rio — Maio 2025" value="${esc(d.name||'')}" oninput="G._ctd=G._ctd||{};G._ctd.name=this.value"></div>
-  <div class="g2">
-    <div class="f"><label>Cidade</label><input id="ct-city" value="${esc(d.city||'')}" oninput="G._ctd=G._ctd||{};G._ctd.city=this.value"></div>
-    <div class="f"><label>Estado</label><input id="ct-state" value="${esc(d.state||'')}" oninput="G._ctd=G._ctd||{};G._ctd.state=this.value"></div>
-  </div>
   <div class="f"><label>Data</label><input type="date" id="ct-date" value="${d.date||new Date().toISOString().slice(0,10)}" onchange="G._ctd=G._ctd||{};G._ctd.date=this.value"></div>
   <div class="f"><label>Local</label>
-    <select id="ct-venue" onchange="G._ctd=G._ctd||{};G._ctd.venueId=this.value||null">
-      <option value="">Selecionar local...</option>
-      ${G.venues.filter(v=>v.active!==false).map(v=>`<option value="${v.id}" ${(d.venueId||'')=== v.id?'selected':''}>${esc(v.name)}${v.city?' — '+esc(v.city):''}</option>`).join('')}
+    <select id="ct-venue" onchange="G._ctd=G._ctd||{};G._ctd.venueId=this.value||'';document.getElementById('ct-cidade').textContent=venueCityLabel(this.value)||'—'">
+      <option value="">Sem local</option>
+      ${(()=>{ const sel = d.venueId!==undefined && d.venueId!==null ? d.venueId : (defaultVenueId()||'');
+        return G.venues.filter(v=>v.active!==false).map(v=>`<option value="${v.id}" ${sel===v.id?'selected':''}>${esc(v.name)}${v.city?' — '+esc(v.city):''}</option>`).join(''); })()}
     </select>
+    <div class="muted small mt4"><i class="ti ti-map-pin"></i> Cidade/estado: <span id="ct-cidade">${esc(venueCityLabel(d.venueId!==undefined && d.venueId!==null ? d.venueId : defaultVenueId())||'—')}</span> <span style="opacity:.7">(vem do local)</span></div>
   </div>
 </div>
 <div class="card mb16">
   <h3 class="mb12">Formato</h3>
   <div class="cg mb16">
-    ${modes.map(m=>`<div class="chip ${(d.mode||'cup')===m.id?'on':''}" onclick="setCTMode('${m.id}')">
+    ${modes.map(m=>`<div class="chip ${(d.mode||DEFAULT_TOUR_MODE)===m.id?'on':''}" onclick="setCTMode('${m.id}')">
       <strong>${m.name}</strong><div class="small muted">${m.desc}</div></div>`).join('')}
   </div>
   <div class="g2">
@@ -3436,6 +3573,7 @@ function renderTour() {
   <span class="badge bn">${t.players.length} jog.</span>
   ${t.venueId?`<span class="badge bn"><i class="ti ti-building-store"></i> ${esc(venueName(t.venueId))}</span>`:''}
   <button class="btn btn-xs" onclick="G.modal={type:'edit-tour'};render()" title="Editar torneio"><i class="ti ti-edit"></i></button>
+  ${t.status==='finished'?`<button class="btn btn-xs btn-p" onclick="openResumo()" title="Texto pronto para WhatsApp/Instagram"><i class="ti ti-share"></i> Resumo para postar</button>`:''}
   ${t.status==='rounds'?renderTimerBlock(t):''}
 </div>
 <div class="tabs">
@@ -3476,9 +3614,8 @@ ${t.status==='registration'?`
     <div style="font-size:13px;font-weight:500;margin-bottom:4px">Link público para jogadores</div>
     <div class="muted small mb8">Compartilhe para que cada jogador veja sua mesa e standings em tempo real</div>
     <div class="fx gap6 wrap">
-      <a href="player.html?tour=${t.id}" target="_blank" class="btn btn-xs btn-p"><i class="ti ti-external-link"></i> Abrir exemplo</a>
-      <button class="btn btn-xs" onclick="copyTourLink('${t.id}')"><i class="ti ti-copy"></i> Copiar link base</button>
-      <a href="rank.html" target="_blank" class="btn btn-xs"><i class="ti ti-medal"></i> Ranking público</a>
+      <button class="btn btn-xs btn-p" onclick="copyTourLink('${t.id}')"><i class="ti ti-copy"></i> Copiar link do torneio</button>
+      <a href="/ranking" target="_blank" class="btn btn-xs"><i class="ti ti-medal"></i> Ranking público</a>
     </div>
   </div>
 </div>
@@ -3686,7 +3823,8 @@ function standTable(stand, t) {
       <td class="mono">${p.w}/${p.l}/${p.t}</td>
       <td class="mono">${pct(p.owp)}</td>
       <td class="mono">${pct(p.oowp)}</td>
-      <td>
+      <td style="white-space:nowrap;text-align:right">
+        ${t.rounds.length&&!p.dq?`<button class="btn btn-xs mr-btn" onclick="openMeuResumo('${p.id}')" title="Resumo pessoal deste jogador para postar"><i class="ti ti-user-star"></i> Meu resumo</button>`:''}
         ${!p.dropped&&!p.dq&&t.status==='rounds'?`<button class="btn btn-xs btn-w" onclick="dropP('${p.id}')">Drop</button>`:''}
         ${p.dq?`<span class="badge bd">DQ</span>`:''}
       </td>
@@ -3761,13 +3899,14 @@ function renderFinished(t) {
       <i class="ti ti-${G._showDeck?'eye-off':'cards'}"></i> ${G._showDeck?'Ocultar deck':'Mostrar deck'}
     </button>`:''}
     <button class="btn btn-sm" onclick="exportTour('${t.id}')"><i class="ti ti-download"></i> Exportar</button>
+    <button class="btn btn-sm btn-p" onclick="openResumo()"><i class="ti ti-share"></i> Resumo para postar</button>
   </div>
 </div>
 <div class="sgrid mb16">
   <div class="sc"><div class="sv">${t.players.length}</div><div class="sl">Jogadores</div></div>
   <div class="sc"><div class="sv">${t.settings.totalRounds}</div><div class="sl">Rodadas</div></div>
   <div class="sc"><div class="sv">${t.settings.topCutSize||'—'}</div><div class="sl">Top cut</div></div>
-  <div class="sc"><div class="sv">${esc(t.city||'—')}</div><div class="sl">Cidade</div></div>
+  <div class="sc"><div class="sv">${esc(t.city||venueCityState(t.venueId).city||'—')}</div><div class="sl">Cidade</div></div>
 </div>
 ${standTable(stand, t)}`;
 }
@@ -3786,7 +3925,7 @@ function renderDecklists(t) {
   const withDeck  = t.players.filter(p=>p.deckArchetype).length;
   const withList  = t.players.filter(p=>p.deckList).length;
   const pending   = t.players.filter(p=>!p.deckArchetype);
-  const archColors= ['#D85A30','#7F77DD','#1D9E75','#378ADD','#BA7517','#D4537E','#888780','#639922'];
+  const archColors= ['#e85d04','#f48c06','#faa307','#2ec4b6','#4895ef','#9b5de5','#e63946','#48cae4'];
   const archs     = Object.entries(archCount).sort((a,b)=>b[1]-a[1]);
   const colorMap  = {};
   archs.forEach(([name],i)=>{ colorMap[name]=archColors[i%archColors.length]; });
@@ -3832,10 +3971,10 @@ ${pending.length>0?`
       ${archs.length===0?`<div class="empty" style="padding:16px"><p>Nenhum deck registrado</p></div>`
         :archs.map(([name,count])=>`
         <div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:0.5px solid var(--bd)">
-          <span style="width:10px;height:10px;border-radius:2px;background:${colorMap[name]||'#888'};flex-shrink:0"></span>
+          ${deckIconsHtml(name,{size:22,cor:colorMap[name]||'#94a3b8'})}
           <span style="flex:1;font-size:13px">${esc(name)}</span>
           <div style="width:70px;height:4px;background:var(--s2);border-radius:2px;overflow:hidden">
-            <div style="width:${Math.round(count/archs[0][1]*100)}%;height:100%;background:${colorMap[name]||'#888'}"></div>
+            <div style="width:${Math.round(count/archs[0][1]*100)}%;height:100%;background:${colorMap[name]||'#94a3b8'}"></div>
           </div>
           <span class="muted small" style="min-width:40px;text-align:right">${count}x (${Math.round(count/total*100)}%)</span>
           <button class="btn btn-xs" onclick="openArchModal('${esc(name)}')"><i class="ti ti-edit"></i></button>
@@ -4009,13 +4148,16 @@ function renderCountdownCard() {
    Fator: lc=0.5 | cup=1.0 | one=2.0 | cust=0.75
    Rating inicial: 1500
 ════════════════════════════════════════════════════════ */
-function calcElo() {
+function calcElo(periodo) {
   const K_BASE = 32;
+  const de = periodo?.de || '', ate = periodo?.ate || '', excluir = periodo?.excluir || null;
   const MODE_K = { lc:0.5, cup:1.0, one:2.0, cust:0.75 };
   const ratings = {};
 
   const sorted = [...G.tours]
     .filter(t => t.status==='finished' && t.rounds.length>0)
+    .filter(t => { const d = (t.date || t.createdAt || '').slice(0,10); return (!de || d >= de) && (!ate || d <= ate); })
+    .filter(t => t.id !== excluir)
     .sort((a,b) => (a.date||a.createdAt) > (b.date||b.createdAt) ? 1 : -1);
 
   function getRating(id) {
@@ -4058,9 +4200,61 @@ function calcElo() {
   return ratings;
 }
 
+// ── Filtros do ranking: período, ordenação e busca ──
+const RK_PERIODOS = [
+  { id:'tudo', label:'Tudo' },
+  { id:'ano',  label:'Este ano' },
+  { id:'sem',  label:'Semestre' },
+  { id:'tri',  label:'Trimestre' },
+  { id:'mes',  label:'Este mês' },
+  { id:'pers', label:'Personalizado' },
+];
+const RK_ORDENS = [
+  { id:'elo',  label:'ELO',          val:p => p.rating },
+  { id:'wr',   label:'Win rate',     val:p => p.wr },
+  { id:'w',    label:'Vitórias',     val:p => p.w },
+  { id:'l',    label:'Derrotas',     val:p => p.l },
+  { id:'t',    label:'Empates',      val:p => p.t },
+  { id:'jogos',label:'Partidas',     val:p => p.games },
+];
+function rkEstado() { return G.rk || (G.rk = { periodo:'tudo', de:'', ate:'', ordem:'elo', asc:false }); }
+// clique no cabeçalho: ordena por essa coluna; clicar de novo inverte
+function rkOrdenar(id) { const f = rkEstado(); if (f.ordem === id) f.asc = !f.asc; else { f.ordem = id; f.asc = false; } render(); }
+function rkIntervalo() {
+  const f = rkEstado(), hoje = new Date(), y = hoje.getFullYear(), m = hoje.getMonth();
+  const iso = d => d.toLocaleDateString('sv-SE');
+  const fimMes = mm => iso(new Date(y, mm + 1, 0));
+  if (f.periodo === 'ano') return { de:`${y}-01-01`, ate:`${y}-12-31` };
+  if (f.periodo === 'sem') { const i = m < 6 ? 0 : 6; return { de:iso(new Date(y, i, 1)), ate:fimMes(i + 5) }; }
+  if (f.periodo === 'tri') { const i = Math.floor(m / 3) * 3; return { de:iso(new Date(y, i, 1)), ate:fimMes(i + 2) }; }
+  if (f.periodo === 'mes') return { de:iso(new Date(y, m, 1)), ate:fimMes(m) };
+  if (f.periodo === 'pers') return { de:f.de, ate:f.ate };
+  return { de:'', ate:'' };
+}
+function setRk(k, v) {
+  const f = rkEstado(); f[k] = v;
+  if (k === 'periodo' && v === 'pers' && !f.de && !f.ate) Object.assign(f, rkIntervalo(), { periodo:'pers' });
+  render();
+}
+function rkPeriodoTexto() {
+  const { de, ate } = rkIntervalo();
+  const br = d => d ? d.split('-').reverse().join('/') : '…';
+  return de || ate ? `${br(de)} a ${br(ate)}` : 'desde o início';
+}
 function renderRanking() {
-  const ratings = calcElo();
+  const f = rkEstado();
+  const intervalo = rkIntervalo();
+  const ratings = calcElo(intervalo);
   const PROVISIONAL_THRESHOLD = 10;
+  // último torneio do período, para comparar "antes × depois"
+  const ultimo = [...G.tours].filter(t => t.status==='finished' && t.rounds.length>0)
+    .filter(t => { const d = (t.date || t.createdAt || '').slice(0,10); return (!intervalo.de || d >= intervalo.de) && (!intervalo.ate || d <= intervalo.ate); })
+    .sort((a,b) => (a.date||a.createdAt) > (b.date||b.createdAt) ? -1 : 1)[0];
+  const ord = RK_ORDENS.find(o => o.id === f.ordem) || RK_ORDENS[0];
+  const dir = f.asc ? -1 : 1;
+  const ordenar = arr => arr.sort((a,b) => dir * ((ord.val(b) - ord.val(a)) || (b.rating - a.rating) || (b.games - a.games)));
+  const th = (id, label) => `<th class="rk-th ${f.ordem===id?'on':''}" onclick="rkOrdenar('${id}')" title="Ordenar por ${label}">${label}<i class="ti ${f.ordem===id ? (f.asc?'ti-arrow-up':'ti-arrow-down') : 'ti-arrows-sort'}"></i></th>`;
+  const cabecalho = prov => `<thead><tr><th>#</th><th>Jogador</th>${th('elo','ELO')}${th('w','V')}${th('l','D')}${th('t','E')}${th('wr','WR%')}${th('jogos','Partidas')}${prov?'<th>Status</th>':''}</tr></thead>`;
 
   // Monta lista de jogadores com pelo menos 1 partida
   const all = G.players
@@ -4074,8 +4268,33 @@ function renderRanking() {
     })
     .filter(Boolean);
 
-  const oficial    = all.filter(p => p.status === 'CLASSIFICADO').sort((a,b) => b.rating - a.rating);
-  const provisorio = all.filter(p => p.status === 'PROVISORIO').sort((a,b) => b.rating - a.rating);
+  const oficial    = ordenar(all.filter(p => p.status === 'CLASSIFICADO'));
+  const provisorio = ordenar(all.filter(p => p.status === 'PROVISORIO'));
+
+  // posições antes do último torneio
+  const antes = { of:{}, pr:{} };
+  if (ultimo) {
+    const rAnt = calcElo({ ...intervalo, excluir: ultimo.id });
+    const ant = G.players.map(gp => {
+      const r = rAnt[gp.playerId] || rAnt[gp.id];
+      if (!r || r.games < 1) return null;
+      return { ...gp, ...r, wr: Math.round(r.w / r.games * 100), cls: r.games >= PROVISIONAL_THRESHOLD };
+    }).filter(Boolean);
+    ordenar(ant.filter(p => p.cls)).forEach((p, i) => antes.of[p.id] = i);
+    ordenar(ant.filter(p => !p.cls)).forEach((p, i) => antes.pr[p.id] = i);
+  }
+  const seta = (p, i, prov) => {
+    if (!ultimo) return '';
+    const ref = prov ? antes.pr : antes.of;
+    const tip = `em relação a antes de ${esc(ultimo.name)}`;
+    if (ref[p.id] === undefined) {
+      const entrou = !prov && antes.pr[p.id] !== undefined;
+      return `<span class="rk-mv novo" title="${tip}">${entrou ? 'entrou' : 'novo'}</span>`;
+    }
+    const d = ref[p.id] - i;
+    if (!d) return '';
+    return `<span class="rk-mv ${d > 0 ? 'sobe' : 'desce'}" title="${tip}">${d > 0 ? '↑' : '↓'}${Math.abs(d)}</span>`;
+  };
   const semJogo    = G.players.filter(gp => {
     const r = ratings[gp.playerId] || ratings[gp.id];
     return !r || r.games < 1;
@@ -4086,11 +4305,13 @@ function renderRanking() {
       <td class="mono" style="font-weight:${i<3&&!prov?700:400}">
         ${!prov && i===0?'🥇':!prov && i===1?'🥈':!prov && i===2?'🥉':i+1}
       </td>
-      <td><div class="fx gap6">${esc(p.name)} ${dbadge(p.division)}</div></td>
-      <td class="mono" style="font-weight:700;font-size:15px">${Math.round(p.rating)}</td>
-      <td class="mono">${p.w}/${p.l}/${p.t}</td>
-      <td><span class="badge ${p.wr>=50?'bs':'bd'}">${p.wr}%</span></td>
-      <td class="muted small">${p.games}</td>
+      <td><div class="fx gap6" style="align-items:center">${esc(p.name)} ${dbadge(p.division)} ${seta(p, i, prov)}</div></td>
+      <td class="mono ${ord.id==='elo'?'rk-on':''}" style="font-weight:700;font-size:15px">${Math.round(p.rating)}</td>
+      <td class="mono ${ord.id==='w'?'rk-on':''}">${p.w}</td>
+      <td class="mono ${ord.id==='l'?'rk-on':''}">${p.l}</td>
+      <td class="mono ${ord.id==='t'?'rk-on':''}">${p.t}</td>
+      <td><span class="badge ${p.wr>=50?'bs':'bd'} ${ord.id==='wr'?'rk-on-b':''}">${p.wr}%</span></td>
+      <td class="small ${ord.id==='jogos'?'rk-on':'muted'}">${p.games}</td>
       ${prov?`<td><span class="badge bw" style="font-size:10px">faltam ${PROVISIONAL_THRESHOLD - p.games}</span></td>`:''}
     </tr>`).join('');
 
@@ -4100,6 +4321,17 @@ function renderRanking() {
     <h1 class="mb4">Ranking</h1>
     <div class="muted small">ELO modificado · K=32 (LC×0.5, Cup×1.0, Champ×2.0) · classificação a partir de ${PROVISIONAL_THRESHOLD} partidas</div>
   </div>
+</div>
+
+<div class="card mb16 rk-filtros">
+  <div class="fx gap6" style="flex-wrap:wrap">
+    ${RK_PERIODOS.map(p => `<div class="chip ${f.periodo===p.id?'on':''}" onclick="setRk('periodo','${p.id}')">${p.label}</div>`).join('')}
+  </div>
+  ${f.periodo==='pers' ? `<div class="fx gap8 mt8" style="flex-wrap:wrap;align-items:center">
+    <label class="muted small">De <input type="date" value="${f.de}" onchange="setRk('de',this.value)" style="width:auto"></label>
+    <label class="muted small">até <input type="date" value="${f.ate}" onchange="setRk('ate',this.value)" style="width:auto"></label>
+  </div>` : ''}
+  <div class="muted small mt12"><i class="ti ti-calendar"></i> Período: <strong>${rkPeriodoTexto()}</strong>${f.periodo!=='tudo'?' · o ELO recomeça em 1500 no início do período':''}${ultimo?` · setas comparam com antes de <strong>${esc(ultimo.name)}</strong>`:''}</div>
 </div>
 
 ${(() => {
@@ -4116,17 +4348,15 @@ ${(() => {
   </div>`;
 })()}
 
-<div class="card mb16">
-  <div class="lbl mb10"><i class="ti ti-info-circle"></i> Como funciona o ELO</div>
-  <div class="muted small" style="line-height:1.7">
-    Todo jogador começa em <strong>1500</strong>. Após cada partida, você ganha pontos ao vencer e perde ao ser derrotado — a quantidade depende da força do adversário: vencer alguém com ELO mais alto rende mais pontos, perder para alguém mais fraco custa mais caro.
-    O peso do evento também conta: <strong>League Challenge</strong> vale menos (×0.5), <strong>Cups</strong> valem o padrão (×1.0) e <strong>Championships</strong> valem o dobro (×2.0).
-  </div>
-</div>
 
-<h2 class="mb12"><i class="ti ti-trophy" style="color:var(--st)"></i> Ranking Oficial <span class="muted small">(${oficial.length})</span></h2>
+<h2 class="mb12 fx gap6" style="align-items:center"><i class="ti ti-trophy" style="color:var(--st)"></i> Ranking Oficial <span class="muted small">(${oficial.length})</span>
+  <span class="rk-hint" tabindex="0" aria-label="Como funciona o ELO"><i class="ti ti-info-circle"></i>
+    <span class="rk-hint-box"><strong>Como funciona o ELO</strong><br>
+    Todo jogador começa em <strong>1500</strong>. A cada partida você ganha pontos ao vencer e perde ao ser derrotado — quanto vale depende da força do adversário: vencer alguém com ELO mais alto rende mais, perder para alguém mais fraco custa mais.<br>
+    O peso do evento também conta: <strong>League Challenge</strong> ×0.5, <strong>Cup</strong> ×1.0 e <strong>Championship</strong> ×2.0.<br>
+    Entra no ranking oficial quem tem ${PROVISIONAL_THRESHOLD}+ partidas no período.</span></span></h2>
 ${oficial.length>=3?`
-<div class="mb16" style="display:flex;gap:10px;align-items:flex-end;justify-content:center">
+<div class="mb16 rk-podio" style="display:flex;gap:10px;align-items:flex-end;justify-content:center">
   ${[1,0,2].map(idx => {
     const p = oficial[idx];
     if (!p) return '';
@@ -4138,7 +4368,7 @@ ${oficial.length>=3?`
       <div class="av" style="margin:0 auto 6px;width:46px;height:46px;font-size:16px;border:2px solid ${ring}">${esc(initials(p.name))}</div>
       <div style="font-size:22px;margin-bottom:2px">${medal}</div>
       <div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px;width:100%">${esc(p.name)}</div>
-      <div class="mono" style="font-size:17px;font-weight:700;color:var(--it);margin:2px 0">${Math.round(p.rating)}</div>
+      <div class="mono" style="font-size:17px;font-weight:700;color:var(--it);margin:2px 0">${ord.id==='elo'?Math.round(p.rating):ord.id==='wr'?p.wr+'%':ord.val(p)+' '+ord.label.toLowerCase()}</div>
       <div class="muted" style="font-size:10px">${p.w}/${p.l}/${p.t} · ${p.games}j</div>
       <div style="height:${h}px;width:100%;background:${ring}22;border:1.5px solid ${ring};border-bottom:none;border-radius:8px 8px 0 0;margin-top:8px;display:flex;align-items:flex-start;justify-content:center;padding-top:8px;font-size:24px;font-weight:800;color:${ring};box-sizing:border-box">${idx+1}º</div>
     </div>`;
@@ -4147,7 +4377,7 @@ ${oficial.length>=3?`
 ${oficial.length===0?`<div class="card mb24"><div class="empty"><i class="ti ti-trophy"></i><p>Nenhum jogador classificado ainda.<br><span class="small">São necessárias ${PROVISIONAL_THRESHOLD} partidas em torneios finalizados.</span></p></div></div>`:`
 <div class="card p0 mb24 tov">
 <table>
-  <thead><tr><th>#</th><th>Jogador</th><th>ELO</th><th>W/L/E</th><th>WR%</th><th>Partidas</th></tr></thead>
+  ${cabecalho(false)}
   <tbody>${rowsOf(oficial, false)}</tbody>
 </table>
 </div>`}
@@ -4156,7 +4386,7 @@ ${oficial.length===0?`<div class="card mb24"><div class="empty"><i class="ti ti-
 ${provisorio.length===0?`<div class="card mb16"><div class="empty"><i class="ti ti-hourglass-empty"></i><p>Nenhum jogador em fase de classificação.</p></div></div>`:`
 <div class="card p0 mb16 tov">
 <table>
-  <thead><tr><th>#</th><th>Jogador</th><th>ELO</th><th>W/L/E</th><th>WR%</th><th>Partidas</th><th>Status</th></tr></thead>
+  ${cabecalho(true)}
   <tbody>${rowsOf(provisorio, true)}</tbody>
 </table>
 </div>
@@ -4164,7 +4394,8 @@ ${provisorio.length===0?`<div class="card mb16"><div class="empty"><i class="ti 
   <i class="ti ti-info-circle"></i> Jogadores em fase de classificação. Complete ${PROVISIONAL_THRESHOLD} partidas para entrar no Ranking Oficial.
 </div>`}
 
-${semJogo.length>0?`<div class="muted small"><strong>${semJogo.length}</strong> jogador${semJogo.length!==1?'es':''} sem partidas registradas</div>`:''}`;
+${semJogo.length>0?`<div class="muted small"><strong>${semJogo.length}</strong> jogador${semJogo.length!==1?'es':''} ${f.periodo==='tudo'?'sem partidas registradas':'sem partidas nesse período'}</div>`:''}
+`;
 }
 
 
@@ -4188,8 +4419,7 @@ ${log.length===0
 
 
 function copyTourLink(tourId) {
-  const base = location.origin + location.pathname.replace('index.html','').replace(/\/$/, '');
-  const url  = base + '/player.html?tour=' + tourId;
+  const url  = location.origin + '/torneio/' + encodeURIComponent(tourId);
   navigator.clipboard.writeText(url).then(
     () => notify('Link copiado! Cole no chat para os jogadores', 'ok'),
     () => notify('URL: ' + url, 'ok')
@@ -4447,10 +4677,18 @@ function saveEditPairing(pairingId) {
 }
 
 
+// No computador o botão recolhe o menu (só ícones); no celular abre/fecha a gaveta
+function sbMini() { try { return localStorage.getItem('menuRecolhido') === '1'; } catch (e) { return false; } }
 function toggleSidebar() {
   const sb  = document.querySelector('.sb');
   const ov  = document.getElementById('sb-overlay');
   if (!sb) return;
+  if (window.innerWidth > 700) {
+    const mini = !sb.classList.contains('mini');
+    sb.classList.toggle('mini', mini);
+    try { localStorage.setItem('menuRecolhido', mini ? '1' : '0'); } catch (e) {}
+    return;
+  }
   sb.classList.toggle('open');
   if (ov) ov.classList.toggle('open');
 }
@@ -4535,13 +4773,15 @@ async function init() {
     // Show error briefly then continue offline
     G.loading = false;
     render();
-    notify('Supabase indisponível — modo offline ativo', 'warn');
+    rotaAplicar();
+    notify('Sem conexão com a liga — jogando offline com os dados deste aparelho', 'warn');
     return;
   }
 
   G.tours.forEach(t => { if(!t._timer) t._timer=(t.settings?.timerMinutes||50)*60; t._timerOn=false; });
   G.loading = false;
   render();
+  rotaAplicar();
 }
 
 init();
