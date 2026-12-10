@@ -433,7 +433,8 @@ function renderLive() {
       <input class="lv-nome" list="lv-jogadores" value="${esc(j.nome)}" oninput="liveNome('${lado}',this.value)" onkeydown="if(event.key==='Enter')this.blur()" placeholder="NOME">
       <input class="lv-deck" list="lv-decks" value="${esc(j.deck)}" onchange="liveDeck('${lado}',this.value);render()" placeholder="Deck (opcional)">
       <div class="lv-lbl">Prêmios restantes</div>
-      <div class="lv-premios">${[0, 1, 2, 3, 4, 5].map(i => `<span class="${i < j.premios ? 'on' : i < j.premios + (j.pen || 0) ? 'pen' : ''}" ${i < j.premios + (j.pen || 0) && i >= j.premios ? 'title="Prize loss (punição)"' : `onclick="livePremio('${lado}',${i})"`}></span>`).join('')}
+      <div class="lv-premios">${[0, 1, 2, 3, 4, 5].map(i => { const pn = j.pen || 0; return i < pn ? '<span class="pen" title="Prize loss (punição)"></span>'
+          : `<span class="${i < pn + j.premios ? 'on' : ''}" onclick="livePremio('${lado}',${i - pn})"></span>`; }).join('')}
         <b>${j.premios}</b></div>
       <div class="lv-pen">
         <span title="Punição: os prêmios ficam em vermelho e deixam de contar (ninguém pega a carta)">Prize loss</span>
@@ -587,7 +588,7 @@ function renderLiveDeck() {
     return `<div class="lvd-col lvd-${cor} ${s.vez === lado ? 'lvd-na-vez' : ''}">
       <button class="lvd-t lvd-nome" onclick="lvdToque(()=>liveVez('${lado}'))">${s.vez === lado ? '▶ ' : ''}${esc(j.nome)}</button>
       <button class="lvd-t lvd-premio" onclick="lvdToque(()=>livePremioMenos('${lado}'))">
-        <span class="lvd-cartas">${[0, 1, 2, 3, 4, 5].map(i => `<i class="${i < j.premios ? 'on' : i < j.premios + (j.pen || 0) ? 'pen' : ''}"></i>`).join('')}</span>
+        <span class="lvd-cartas">${[0, 1, 2, 3, 4, 5].map(i => { const pn = j.pen || 0; return `<i class="${i < pn ? 'pen' : i < pn + j.premios ? 'on' : ''}"></i>`; }).join('')}</span>
         <b>PEGOU PRÊMIO</b><small>restam ${j.premios}</small></button>
       <div class="lvd-prem-aj">
         ${[-2, -3, -4].map(n => `<button class="lvd-t lvd-mini" onclick="lvdToque(()=>livePremioAjuste('${lado}',${n}))">${n}</button>`).join('')}

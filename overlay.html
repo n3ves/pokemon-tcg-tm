@@ -623,7 +623,7 @@ function painel(l, j) {
     <div class="rec"><span class="w">${r.w || 0}V</span> · <span class="l">${r.l || 0}D</span> · ${r.d || 0}E</div></div>
 
   <div class="bloco b-premios"><div class="rot">PRÊMIOS</div>
-    <div class="premios">${[0, 1, 2, 3, 4, 5].map(i => `<span class="${i < p ? '' : i < p + (j.pen || 0) ? 'pen' + (j.penNovo ? ' novo' : '') : 'off'}"></span>`).join('')}</div>
+    <div class="premios">${[0, 1, 2, 3, 4, 5].map(i => { const pn = j.pen || 0; return `<span class="${i < pn ? 'pen' + (j.penNovo ? ' novo' : '') : i < pn + p ? '' : 'off'}"></span>`; }).join('')}</div>
     ${j.pen ? `<div class="pen-rot">PRIZE LOSS −${j.pen}</div>` : ''}</div>
 
   ${j.deck || (j.icones || []).length ? `<div class="bloco ${temCampo ? 'deck-mini' : ''}"><div class="rot">DECK</div>
