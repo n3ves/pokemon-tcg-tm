@@ -190,10 +190,11 @@ function cpSlotHtml(lado, sl, i) {
         ${[10, 30, 50, 100].map(d => `<button onclick="cpDano('${lado}',${i},${d})">+${d}</button>`).join('')}
         <button onclick="cpCurar('${lado}',${i})" title="Curar tudo">♥</button>
       </div>
-      <div class="cp-en-linha">
-        ${(sl.en || []).map((t, k) => cpEnergiaChip(t, `onclick="cpTirarEnergia('${lado}',${i},${k})" title="Tirar energia"`)).join('')}
-        <select class="cp-add-en" onchange="cpEnergia('${lado}',${i},this.value)"><option value="">+ energia</option>
-          ${cpEnergiaOpcoes()}</select>
+      <div class="cp-en-linha cp-en-ligadas">
+        ${(sl.en || []).length ? sl.en.map((t, k) => cpEnergiaChip(t, `onclick="cpTirarEnergia('${lado}',${i},${k})" title="Tirar Energia ${esc(CP_ENERGIAS[t] || t)}"`)).join('') : '<span class="muted small">sem energia</span>'}
+      </div>
+      <div class="cp-en-paleta" title="Clique para ligar uma energia">
+        ${Object.entries(CP_ENERGIAS).map(([k, v]) => `<button onclick="cpEnergia('${lado}',${i},'${k}')" title="Ligar Energia ${esc(v.replace(/ \(.*/, ''))}">${cpEnergiaChip(k)}</button>`).join('')}
       </div>
       ${sl.hab ? `<button class="cp-hab ${sl.habUsada ? 'on' : ''}" onclick="cpHabilidade('${lado}',${i})" title="Marcar/desmarcar o uso da habilidade neste turno">
         <b>HABILIDADE</b> ${esc(sl.hab)} <span>${sl.habUsada ? '✓ usada' : 'usar'}</span></button>` : ''}

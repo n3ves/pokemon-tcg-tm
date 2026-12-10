@@ -1175,3 +1175,17 @@ button.lvd-nome{background:none !important;border:0;border-bottom:2px solid #ff7
 .lvd-pen{display:flex;gap:6px}
 .lvd-pen .lvd-t{padding:9px 6px}
 .lvd-pen-bt{flex:1;color:#f87171 !important;border-color:#7f1d1d !important}
+
+/* Live (painel completo): energias clicáveis */
+.cp-en-ligadas{min-height:26px}
+.cp-en-ligadas .cp-en{cursor:pointer;position:relative;transition:transform .12s}
+.cp-en-ligadas .cp-en:hover{transform:scale(1.15)}
+.cp-en-ligadas .cp-en:hover::after{content:'×';position:absolute;top:-6px;right:-6px;width:14px;height:14px;border-radius:50%;background:#ef4444;color:#fff;font-size:11px;line-height:14px;text-align:center;font-weight:700}
+.cp-en-paleta{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 6px;padding:5px 6px;border-radius:10px;background:var(--surface-2,#f4f1ec);width:max-content;max-width:100%}
+.cp-en-paleta button{border:0;background:none;padding:2px;border-radius:50%;cursor:pointer;display:flex;transition:transform .12s,background .12s}
+.cp-en-paleta button:hover{transform:scale(1.2);background:rgba(0,0,0,.06)}
+.cp-en-paleta button:active{transform:scale(.92)}
+.cp-en-paleta .cp-en{width:22px;height:22px}
+.cp-en-paleta{gap:2px;padding:4px 5px;flex-wrap:nowrap;overflow-x:auto}
+.cp-en-paleta button{padding:1px;flex:none}
+.cp-en-paleta .cp-en{width:20px;height:20px}
