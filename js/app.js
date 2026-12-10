@@ -443,7 +443,7 @@ function renderHome() {
   return `
 <div class="mb16">
   <h1>Dashboard</h1>
-  <p class="muted small mt4">Zard - Player Tracker v${VER}</p>
+  <p class="muted small mt4">Zard - Player Tracker v${VER} · ${VER_DATA}</p>
 </div>
 
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:24px">
@@ -2220,7 +2220,7 @@ function render() {
   <div id="sb-overlay" class="sb-overlay" onclick="closeSidebar()"></div>
   ${!isTour ? `<div class="tb">
     <button class="ib hamburger" onclick="toggleSidebar()" title="Recolher/expandir menu" aria-label="Menu" style="font-size:20px;margin-right:4px"><i class="ti ti-menu-2"></i></button><span class="brand"><img class="brand-logo" src="/logo-160.png" alt="ZardPoint" width="34" height="34">Zard<span class="brand-sub">Player Tracker</span></span>
-    <span class="badge bn" style="font-size:10px">v${VER}</span>
+    <span class="badge bn" style="font-size:10px" title="Atualizado em ${VER_DATA}">v${VER}</span>
     ${G._lastSync ? `<span class="muted" style="font-size:10px" title="Última sincronização">⟳ ${new Date(G._lastSync).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span>` : ''}
     <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
       ${isLoggedIn()
@@ -2240,7 +2240,7 @@ function render() {
       ${content}
       ${!isTour ? `<footer style="margin-top:32px;padding:16px 0 8px;border-top:1px solid var(--bd);text-align:center">
         <div class="muted" style="font-size:11px;line-height:1.6">
-          <strong>Zard - Player Tracker</strong> v${VER} — Ferramenta não oficial criada por players, para players.<br>
+          <strong>Zard - Player Tracker</strong> v${VER} (${VER_DATA}) — Ferramenta não oficial criada por players, para players.<br>
           Não é afiliada, endossada ou aprovada pela Pokémon Company International.<br>
           <a href="https://www.zardpoint.com.br/" target="_blank" rel="noopener" style="color:var(--accent);font-weight:600">zardpoint.com.br</a> · Desenvolvido por <strong>Daniel Neves</strong> (<a href="https://instagram.com/nevesvailantcg" target="_blank" style="color:var(--it)">@nevesvailantcg</a>) · Apoio: <strong>Eric Arruda</strong> e <strong>Vinicius Junger</strong>
         </div>
